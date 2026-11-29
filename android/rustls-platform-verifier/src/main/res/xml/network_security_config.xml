@@ -29,11 +29,9 @@
     <domain includeSubdomains="true">cdp1.disig.sk</domain>
     <domain includeSubdomains="true">cdp1.pca.dfn.de</domain>
     <domain includeSubdomains="true">cdpa.digitalcertvalidation.com</domain>
-    <domain includeSubdomains="true">cdpb.digitalcertvalidation.com</domain>
     <domain includeSubdomains="true">cdpc.digitalcertvalidation.com</domain>
     <domain includeSubdomains="true">cdpd.digitalcertvalidation.com</domain>
     <domain includeSubdomains="true">cdpe.digitalcertvalidation.com</domain>
-    <domain includeSubdomains="true">cdpf.digitalcertvalidation.com</domain>
     <domain includeSubdomains="true">cdpg.digitalcertvalidation.com</domain>
     <domain includeSubdomains="true">cdph.digitalcertvalidation.com</domain>
     <domain includeSubdomains="true">cdpi.digitalcertvalidation.com</domain>
@@ -70,9 +68,7 @@
     <domain includeSubdomains="true">crl.anf.es</domain>
     <domain includeSubdomains="true">crl.apple.com</domain>
     <domain includeSubdomains="true">crl.businessid.telesec.de</domain>
-    <domain includeSubdomains="true">crl.buypass.no</domain>
     <domain includeSubdomains="true">crl.catrust.oemssl.cn</domain>
-    <domain includeSubdomains="true">crl.certigna.fr</domain>
     <domain includeSubdomains="true">crl.certsign.ro</domain>
     <domain includeSubdomains="true">crl.certum.pl</domain>
     <domain includeSubdomains="true">crl.cfca.com.cn</domain>
@@ -82,7 +78,6 @@
     <domain includeSubdomains="true">crl.crlocsp.cn</domain>
     <domain includeSubdomains="true">crl.cybertrust.ne.jp</domain>
     <domain includeSubdomains="true">crl.d-trust.net</domain>
-    <domain includeSubdomains="true">crl.dhimyotis.com</domain>
     <domain includeSubdomains="true">crl.digicert.cn</domain>
     <domain includeSubdomains="true">crl.digicert.eu</domain>
     <domain includeSubdomains="true">crl.e-szigno.hu</domain>
@@ -202,7 +197,6 @@
     <domain includeSubdomains="true">ec3sslca2017-crl1.e-szigno.hu</domain>
     <domain includeSubdomains="true">ec3sslca2017-crl2.e-szigno.hu</domain>
     <domain includeSubdomains="true">ec3sslca2017-crl3.e-szigno.hu</domain>
-    <domain includeSubdomains="true">eca.hinet.net</domain>
     <domain includeSubdomains="true">edvtlsca2023-crl.e-szigno.hu</domain>
     <domain includeSubdomains="true">edvtlsca2025-crl.e-szigno.hu</domain>
     <domain includeSubdomains="true">edvtlsca2026-crl.e-szigno.hu</domain>
@@ -306,7 +300,6 @@
     <domain includeSubdomains="true">repo.pubcert.jprs.jp</domain>
     <domain includeSubdomains="true">repo1.secomtrust.net</domain>
     <domain includeSubdomains="true">repository.secomtrust.net</domain>
-    <domain includeSubdomains="true">repository.tls.hinet.net</domain>
     <domain includeSubdomains="true">rootca.twca.com.tw</domain>
     <domain includeSubdomains="true">rootglobaldv.crl.certum.pl</domain>
     <domain includeSubdomains="true">rootnetworksdv2.crl.certum.pl</domain>
