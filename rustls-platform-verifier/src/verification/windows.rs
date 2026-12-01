@@ -33,31 +33,38 @@ use rustls::{
     CertificateError, DigitallySignedStruct, Error as TlsError, Error::InvalidCertificate,
     SignatureScheme,
 };
-use windows_sys::Win32::{
-    Foundation::{
-        CERT_E_CN_NO_MATCH, CERT_E_EXPIRED, CERT_E_INVALID_NAME, CERT_E_UNTRUSTEDROOT,
-        CERT_E_WRONG_USAGE, CRYPT_E_REVOKED, FILETIME, TRUE,
-    },
-    Security::Cryptography::{
-        CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateChainEngine,
-        CertFreeCertificateChain, CertFreeCertificateChainEngine, CertFreeCertificateContext,
-        CertGetCertificateChain, CertOpenStore, CertSetCertificateContextProperty,
-        CertVerifyCertificateChainPolicy, HTTPSPolicyCallbackData, AUTHTYPE_SERVER,
-        CERT_CHAIN_CACHE_END_CERT, CERT_CHAIN_CONTEXT,
-        CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS, CERT_CHAIN_POLICY_PARA,
-        CERT_CHAIN_POLICY_SSL, CERT_CHAIN_POLICY_STATUS,
-        CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT, CERT_CHAIN_REVOCATION_CHECK_END_CERT,
-        CERT_CONTEXT, CERT_OCSP_RESPONSE_PROP_ID, CERT_SET_PROPERTY_IGNORE_PERSIST_ERROR_FLAG,
-        CERT_STORE_ADD_ALWAYS, CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG, CERT_STORE_PROV_MEMORY,
-        CERT_STRONG_SIGN_PARA, CERT_TRUST_IS_PARTIAL_CHAIN, CERT_TRUST_IS_UNTRUSTED_ROOT,
-        CERT_USAGE_MATCH, CRYPT_INTEGER_BLOB, CTL_USAGE, HCERTSTORE, USAGE_MATCH_TYPE_AND,
-        X509_ASN_ENCODING,
-    },
+
+#[allow(
+    non_camel_case_types,
+    non_snake_case,
+    non_upper_case_globals,
+    clippy::upper_case_acronyms
+)]
+// Some bindings are only used by test-only code.
+#[cfg_attr(
+    not(any(test, feature = "ffi-testing", feature = "dbg")),
+    allow(dead_code)
+)]
+pub(super) mod bindings;
+use bindings::{
+    CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateChainEngine,
+    CertFreeCertificateChain, CertFreeCertificateChainEngine, CertFreeCertificateContext,
+    CertGetCertificateChain, CertOpenStore, CertSetCertificateContextProperty,
+    CertVerifyCertificateChainPolicy, HTTPSPolicyCallbackData, AUTHTYPE_SERVER,
+    CERT_CHAIN_CACHE_END_CERT, CERT_CHAIN_CONTEXT, CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS,
+    CERT_CHAIN_POLICY_PARA, CERT_CHAIN_POLICY_SSL, CERT_CHAIN_POLICY_STATUS,
+    CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT, CERT_CHAIN_REVOCATION_CHECK_END_CERT, CERT_CONTEXT,
+    CERT_E_CN_NO_MATCH, CERT_E_EXPIRED, CERT_E_INVALID_NAME, CERT_E_UNTRUSTEDROOT,
+    CERT_E_WRONG_USAGE, CERT_OCSP_RESPONSE_PROP_ID, CERT_SET_PROPERTY_IGNORE_PERSIST_ERROR_FLAG,
+    CERT_STORE_ADD_ALWAYS, CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG, CERT_STORE_PROV_MEMORY,
+    CERT_STRONG_SIGN_PARA, CERT_TRUST_IS_PARTIAL_CHAIN, CERT_TRUST_IS_UNTRUSTED_ROOT,
+    CERT_USAGE_MATCH, CRYPT_E_REVOKED, CRYPT_INTEGER_BLOB, CTL_USAGE, FILETIME, HCERTSTORE, PSTR,
+    TRUE, USAGE_MATCH_TYPE_AND, X509_ASN_ENCODING,
 };
 
 use super::{log_server_cert, ALLOWED_EKUS};
 
-// The `windows-sys` definition for `CERT_CHAIN_PARA` does not take old OS versions
+// The generated definition for `CERT_CHAIN_PARA` does not take old OS versions
 // into account so we define it ourselves for better OS backwards compat.
 // In the future a compile-time size assertion can be added against the upstream type to help stay in sync.
 #[allow(non_camel_case_types, non_snake_case)]
@@ -154,14 +161,14 @@ impl CertChain {
         mut server_null_terminated: Vec<u16>,
     ) -> Result<CERT_CHAIN_POLICY_STATUS, TlsError> {
         let mut extra_params = HTTPSPolicyCallbackData::zeroed_with_size();
-        extra_params.dwAuthType = AUTHTYPE_SERVER;
+        extra_params.dwAuthType = AUTHTYPE_SERVER as u32;
         // `server_null_terminated` outlives `extra_params`.
         extra_params.pwszServerName = server_null_terminated.as_mut_ptr();
 
         let mut params = CERT_CHAIN_POLICY_PARA::zeroed_with_size();
         // Ignore any errors when trying to obtain OCSP revocation information.
         // This is also done in OpenSSL, Secure Transport from Apple, etc.
-        params.dwFlags = CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
+        params.dwFlags = CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS as u32;
         // `extra_params` outlives `params`.
         params.pvExtraPolicyPara = NonNull::from(&mut extra_params).cast::<c_void>().as_ptr();
 
@@ -172,7 +179,7 @@ impl CertChain {
             CertVerifyCertificateChainPolicy(
                 CERT_CHAIN_POLICY_SSL,
                 self.inner.as_ptr(),
-                &params,
+                &mut params,
                 status.as_mut_ptr(),
             )
         };
@@ -254,7 +261,7 @@ impl CertEngine {
         let mut config = CERT_CHAIN_ENGINE_CONFIG::zeroed_with_size();
         config.hExclusiveRoot = exclusive_store.inner.as_ptr();
 
-        let mut engine = EnginePtr::NULL;
+        let mut engine = ptr::null_mut();
 
         // XXX: Due to the redefinition of `CERT_CHAIN_ENGINE_CONFIG`, we need to do pointer casts
         // in order to pass our expanded structure into `CertCreateCertificateChainEngine`.
@@ -263,8 +270,7 @@ impl CertEngine {
         // SAFETY: `engine` is valid to be written to and the config is valid to be read.
         let res = unsafe { CertCreateCertificateChainEngine(config, &mut engine) };
 
-        #[allow(clippy::as_conversions)]
-        let engine = call_with_last_error(|| match NonNull::new(engine as *mut c_void) {
+        let engine = call_with_last_error(|| match NonNull::new(engine) {
             Some(c) if res == TRUE => Some(c),
             _ => None,
         })?;
@@ -273,9 +279,7 @@ impl CertEngine {
 
     #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
     fn new_with_fake_root(root: &[u8]) -> Result<Self, TlsError> {
-        use windows_sys::Win32::Security::Cryptography::{
-            CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, CERT_CHAIN_ENABLE_CACHE_AUTO_UPDATE,
-        };
+        use bindings::{CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL, CERT_CHAIN_ENABLE_CACHE_AUTO_UPDATE};
 
         let mut root_store = CertificateStore::new()?;
         root_store.add_cert(root)?;
@@ -290,17 +294,17 @@ impl CertEngine {
         // data inside of a test and avoid any extra parsing, etc, it might need to do pulling directly from the store each time.
         //
         // Ref: https://docs.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_chain_engine_config
-        config.dwFlags = CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_ENABLE_CACHE_AUTO_UPDATE;
+        config.dwFlags =
+            (CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_ENABLE_CACHE_AUTO_UPDATE) as u32;
         config.hExclusiveRoot = root_store.inner.as_ptr();
 
-        let mut engine = EnginePtr::NULL;
+        let mut engine = ptr::null_mut();
         // Same workaround with as above when creating the engine.
         let config = NonNull::from(&config).cast().as_ptr();
         // SAFETY: `engine` is valid to be written to and the config is valid to be read.
         let res = unsafe { CertCreateCertificateChainEngine(config, &mut engine) };
 
-        #[allow(clippy::as_conversions)]
-        let engine = call_with_last_error(|| match NonNull::new(engine as *mut c_void) {
+        let engine = call_with_last_error(|| match NonNull::new(engine) {
             Some(c) if res == TRUE => Some(c),
             _ => None,
         })?;
@@ -312,7 +316,7 @@ impl CertEngine {
 impl Drop for CertEngine {
     fn drop(&mut self) {
         // SAFETY: The engine pointer is guaranteed to be non-null.
-        unsafe { CertFreeCertificateChainEngine(EnginePtr::from_raw(self.inner)) };
+        unsafe { CertFreeCertificateChainEngine(self.inner.as_ptr()) };
     }
 }
 
@@ -358,7 +362,7 @@ impl CertificateStore {
                     CERT_STORE_PROV_MEMORY,
                     0, // Set to zero since this uses `PROV_MEMORY`.
                     0, // This field shouldn't be used.
-                    CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG,
+                    CERT_STORE_DEFER_CLOSE_UNTIL_LAST_FREE_FLAG as u32,
                     ptr::null(),
                 )
             })
@@ -390,26 +394,26 @@ impl CertificateStore {
     ///
     /// Errors if the certificate was malformed and couldn't be added.
     fn add_cert(&mut self, cert: &[u8]) -> Result<Certificate, TlsError> {
-        let mut cert_context: *mut CERT_CONTEXT = ptr::null_mut();
+        let mut cert_context: *const CERT_CONTEXT = ptr::null();
 
         // SAFETY: `inner` is a valid certificate store, and `cert` is a valid a byte array valid
         // for reads, the correct length is being provided, and `cert_context` is valid to write to.
         let res = unsafe {
             CertAddEncodedCertificateToStore(
                 self.inner.as_ptr(),
-                X509_ASN_ENCODING,
+                X509_ASN_ENCODING as u32,
                 cert.as_ptr(),
                 cert.len()
                     .try_into()
                     .map_err(|_| InvalidCertificate(CertificateError::BadEncoding))?,
-                CERT_STORE_ADD_ALWAYS,
+                CERT_STORE_ADD_ALWAYS as u32,
                 &mut cert_context,
             )
         };
 
         // SAFETY: Constructing a `Certificate` is only safe if the store was
         // created with the right flags; see the `CertificateStore` docs.
-        match (res, NonNull::new(cert_context)) {
+        match (res, NonNull::new(cert_context.cast_mut())) {
             (TRUE, Some(cert)) => Ok(Certificate { inner: cert }),
             _ => Err(InvalidCertificate(CertificateError::BadEncoding)),
         }
@@ -421,23 +425,23 @@ impl CertificateStore {
         now: pki_types::UnixTime,
         engine: Option<&CertEngine>,
     ) -> Result<CertChain, TlsError> {
-        let mut cert_chain = ptr::null_mut();
+        let mut cert_chain: *const CERT_CHAIN_CONTEXT = ptr::null();
 
         let mut parameters = CERT_CHAIN_PARA::zeroed_with_size();
 
         #[allow(clippy::as_conversions)]
         // https://docs.microsoft.com/en-us/windows/win32/api/wincrypt/ns-wincrypt-cert_usage_match
         let usage = CERT_USAGE_MATCH {
-            dwType: USAGE_MATCH_TYPE_AND,
+            dwType: USAGE_MATCH_TYPE_AND as u32,
             Usage: CTL_USAGE {
                 cUsageIdentifier: ALLOWED_EKUS.len() as u32,
-                rgpszUsageIdentifier: ALLOWED_EKUS.as_ptr() as *mut windows_sys::core::PSTR,
+                rgpszUsageIdentifier: ALLOWED_EKUS.as_ptr() as *mut PSTR,
             },
         };
         parameters.RequestedUsage = usage;
 
         #[allow(clippy::as_conversions)]
-        let time = {
+        let mut time = {
             /// Seconds between Jan 1st, 1601 and Jan 1, 1970.
             const UNIX_ADJUSTMENT: std::time::Duration =
                 std::time::Duration::from_secs(11_644_473_600);
@@ -461,9 +465,9 @@ impl CertificateStore {
         // `CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT` accumulates network retrievals timeouts
         // to limit network time and improve performance.
         // `CERT_CHAIN_CACHE_END_CERT` speeds up the common case of multiple connections to same server.
-        const FLAGS: u32 = CERT_CHAIN_REVOCATION_CHECK_END_CERT
+        const FLAGS: u32 = (CERT_CHAIN_REVOCATION_CHECK_END_CERT
             | CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT
-            | CERT_CHAIN_CACHE_END_CERT;
+            | CERT_CHAIN_CACHE_END_CERT) as u32;
 
         // Lowering URL retrieval timeout from default 15s to 10s to account for higher internet speeds
         parameters.dwUrlRetrievalTimeout = 10 * 1000; // milliseconds
@@ -479,11 +483,11 @@ impl CertificateStore {
 
             CertGetCertificateChain(
                 match engine {
-                    Some(eng) => EnginePtr::from_raw(eng.inner),
-                    None => EnginePtr::NULL,
+                    Some(eng) => eng.inner.as_ptr(),
+                    None => ptr::null_mut(),
                 },
                 certificate.inner.as_ptr(),
-                &time,
+                &mut time,
                 self.inner.as_ptr(),
                 parameters,
                 FLAGS,
@@ -494,38 +498,11 @@ impl CertificateStore {
 
         // XXX: Windows will internally map the chain's `TrustStatus.dwErrorStatus` to a `dwError` when
         // a chain policy is verified, so we only check for errors there.
-        call_with_last_error(|| match NonNull::new(cert_chain) {
+        call_with_last_error(|| match NonNull::new(cert_chain.cast_mut()) {
             Some(c) if res == TRUE => Some(CertChain { inner: c }),
             _ => None,
         })
     }
-}
-
-// `windows-sys` >= 0.60
-impl EnginePtr for *mut c_void {
-    fn from_raw(val: NonNull<c_void>) -> Self {
-        val.as_ptr()
-    }
-
-    const NULL: Self = ptr::null_mut();
-}
-
-// `windows-sys` 0.52-0.59
-impl EnginePtr for isize {
-    #[allow(clippy::as_conversions)]
-    fn from_raw(val: NonNull<c_void>) -> Self {
-        val.as_ptr() as isize
-    }
-
-    const NULL: Self = 0;
-}
-
-/// An abstraction trait over the different ways various `windows-sys` versions represent
-/// the type of `HCERTCHAINENGINE`.
-trait EnginePtr: Sized {
-    fn from_raw(val: NonNull<c_void>) -> Self;
-
-    const NULL: Self;
 }
 
 fn call_with_last_error<T, F: FnMut() -> Option<T>>(mut call: F) -> Result<T, TlsError> {
@@ -632,7 +609,7 @@ impl Verifier {
             // SAFETY: `data` is a valid pointer and matches the property ID.
             unsafe {
                 primary_cert.set_property(
-                    CERT_OCSP_RESPONSE_PROP_ID,
+                    CERT_OCSP_RESPONSE_PROP_ID as u32,
                     NonNull::from(&data).cast::<c_void>().as_ptr(),
                 )?;
             }
@@ -653,8 +630,9 @@ impl Verifier {
             .TrustStatus
             .dwErrorStatus;
 
-        let extra_roots_may_needed =
-            (cert_error_status & (CERT_TRUST_IS_PARTIAL_CHAIN | CERT_TRUST_IS_UNTRUSTED_ROOT)) != 0;
+        let extra_roots_may_needed = (cert_error_status
+            & (CERT_TRUST_IS_PARTIAL_CHAIN | CERT_TRUST_IS_UNTRUSTED_ROOT) as u32)
+            != 0;
 
         // If we have extra roots and building the chain gave us an error, we try to build a
         // new one with the extra roots.

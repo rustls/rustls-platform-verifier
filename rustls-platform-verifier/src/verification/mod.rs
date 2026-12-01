@@ -80,7 +80,6 @@ fn invalid_certificate(reason: impl Into<String>) -> rustls::Error {
 #[cfg(target_os = "windows")]
 // XXX: Windows requires that we NUL terminate EKU strings.
 // See https://github.com/rustls/rustls-platform-verifier/issues/126#issuecomment-2306232794.
-const ALLOWED_EKUS: &[windows_sys::core::PCSTR] =
-    &[windows_sys::Win32::Security::Cryptography::szOID_PKIX_KP_SERVER_AUTH];
+const ALLOWED_EKUS: &[windows::bindings::PCSTR] = &[windows::bindings::szOID_PKIX_KP_SERVER_AUTH];
 #[cfg(target_os = "android")]
 pub const ALLOWED_EKUS: &[&std::ffi::CStr] = &[c"1.3.6.1.5.5.7.3.1"];

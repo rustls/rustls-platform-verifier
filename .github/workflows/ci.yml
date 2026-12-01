@@ -82,14 +82,6 @@ jobs:
           rustup target add wasm32-wasip1
           cargo clippy --lib --target wasm32-wasip1 -- -D warnings
 
-      # Update any flexible dependencies that may have SemVer applicable changes
-      # to ensure the project keeps building with the whole version range. This is:
-      # - windows-sys 0.52, which `rustls-platform-verifier` also should accept at 0.59.
-      - name: Clippy (dependency version checks)
-        run: |
-          cargo update -p windows-sys@0.52.0
-          cargo clippy-ci
-
   clippy-msrv:
     name: Clippy (MSRV)
     runs-on: ${{ matrix.os }}
@@ -235,7 +227,7 @@ jobs:
           prepare: |
             pkg install -y curl
             curl https://sh.rustup.rs -sSf --output rustup.sh
-            sh rustup.sh -y --profile minimal --default-toolchain stable
+            sh rustup.sh -y --profile minimal --default-toolchain stable --component rustfmt
             echo "~~~~ rustc --version ~~~~"
             $HOME/.cargo/bin/rustc --version
             echo "~~~~ freebsd-version ~~~~"
