@@ -20,7 +20,7 @@
 
 use std::{
     convert::TryInto,
-    mem::{self, MaybeUninit},
+    mem,
     os::raw::c_void,
     ptr::{self, NonNull},
     sync::Arc,
@@ -42,8 +42,8 @@ use windows_sys::Win32::{
         CertAddEncodedCertificateToStore, CertCloseStore, CertCreateCertificateChainEngine,
         CertFreeCertificateChain, CertFreeCertificateChainEngine, CertFreeCertificateContext,
         CertGetCertificateChain, CertOpenStore, CertSetCertificateContextProperty,
-        CertVerifyCertificateChainPolicy, HTTPSPolicyCallbackData, AUTHTYPE_SERVER,
-        CERT_CHAIN_CACHE_END_CERT, CERT_CHAIN_CONTEXT,
+        CertVerifyCertificateChainPolicy, CertVerifyTimeValidity, HTTPSPolicyCallbackData,
+        AUTHTYPE_SERVER, CERT_CHAIN_CACHE_END_CERT, CERT_CHAIN_CONTEXT,
         CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS, CERT_CHAIN_POLICY_PARA,
         CERT_CHAIN_POLICY_SSL, CERT_CHAIN_POLICY_STATUS,
         CERT_CHAIN_REVOCATION_ACCUMULATIVE_TIMEOUT, CERT_CHAIN_REVOCATION_CHECK_END_CERT,
@@ -149,6 +149,39 @@ struct CertChain {
 }
 
 impl CertChain {
+    fn time_validity_error(
+        &self,
+        status: &CERT_CHAIN_POLICY_STATUS,
+        time: &FILETIME,
+    ) -> Option<CertificateError> {
+        // Negative indexes indicate a policy error that does not identify a certificate.
+        let chain_index = u32::try_from(status.lChainIndex).ok()?;
+        let element_index = u32::try_from(status.lElementIndex).ok()?;
+
+        // SAFETY: Crypt32 owns the context, its arrays, and the certificate until the
+        // chain is freed. Check each array index before reading it. The FILETIME is
+        // the one used to build the chain.
+        let validity = unsafe {
+            let context = self.inner.as_ref();
+            if chain_index >= context.cChain || context.rgpChain.is_null() {
+                return None;
+            }
+            let chain = (*context.rgpChain.add(chain_index.try_into().ok()?)).as_ref()?;
+            if element_index >= chain.cElement || chain.rgpElement.is_null() {
+                return None;
+            }
+            let element = (*chain.rgpElement.add(element_index.try_into().ok()?)).as_ref()?;
+            let cert = element.pCertContext.as_ref()?.pCertInfo.as_ref()?;
+            CertVerifyTimeValidity(time, cert)
+        };
+
+        match validity {
+            -1 => Some(CertificateError::NotValidYet),
+            1 => Some(CertificateError::Expired),
+            _ => None,
+        }
+    }
+
     fn verify_chain_policy(
         &self,
         mut server_null_terminated: Vec<u16>,
@@ -165,15 +198,23 @@ impl CertChain {
         // `extra_params` outlives `params`.
         params.pvExtraPolicyPara = NonNull::from(&mut extra_params).cast::<c_void>().as_ptr();
 
-        let mut status: MaybeUninit<CERT_CHAIN_POLICY_STATUS> = MaybeUninit::uninit();
+        #[allow(clippy::as_conversions)]
+        let mut status = CERT_CHAIN_POLICY_STATUS {
+            cbSize: mem::size_of::<CERT_CHAIN_POLICY_STATUS>() as u32,
+            dwError: 0,
+            lChainIndex: -1,
+            lElementIndex: -1,
+            pvExtraPolicyStatus: ptr::null_mut(),
+        };
 
-        // SAFETY: The certificate chain is non-null, `params` is valid for reads, and its valid to write to `status`.
+        // SAFETY: The chain is live, `params` is valid for reads, and `status` is initialized
+        // and valid for reads and writes.
         let res = unsafe {
             CertVerifyCertificateChainPolicy(
                 CERT_CHAIN_POLICY_SSL,
                 self.inner.as_ptr(),
                 &params,
-                status.as_mut_ptr(),
+                &mut status,
             )
         };
 
@@ -185,9 +226,6 @@ impl CertChain {
             )));
         }
 
-        // SAFETY: The verification call was checked to have succeeded, so the status
-        // is written correctly and initialized.
-        let status = unsafe { status.assume_init() };
         Ok(status)
     }
 }
@@ -418,7 +456,7 @@ impl CertificateStore {
     fn new_chain_in(
         &self,
         certificate: &Certificate,
-        now: pki_types::UnixTime,
+        time: &FILETIME,
         engine: Option<&CertEngine>,
     ) -> Result<CertChain, TlsError> {
         let mut cert_chain = ptr::null_mut();
@@ -435,26 +473,6 @@ impl CertificateStore {
             },
         };
         parameters.RequestedUsage = usage;
-
-        #[allow(clippy::as_conversions)]
-        let time = {
-            /// Seconds between Jan 1st, 1601 and Jan 1, 1970.
-            const UNIX_ADJUSTMENT: std::time::Duration =
-                std::time::Duration::from_secs(11_644_473_600);
-
-            let since_unix_epoch = now.as_secs();
-
-            // Convert the duration from the UNIX epoch to the Window one, and then convert
-            // the result into a `FILETIME` structure.
-
-            let since_windows_epoch = since_unix_epoch + UNIX_ADJUSTMENT.as_secs();
-            let intervals = (since_windows_epoch * 1_000_000_000) / 100;
-
-            FILETIME {
-                dwLowDateTime: (intervals & u32::MAX as u64) as u32,
-                dwHighDateTime: (intervals >> 32) as u32,
-            }
-        };
 
         // `CERT_CHAIN_REVOCATION_CHECK_END_CERT` only checks revocation for end cert. See the crate's revocation documentation
         // for more details.
@@ -483,7 +501,7 @@ impl CertificateStore {
                     None => EnginePtr::NULL,
                 },
                 certificate.inner.as_ptr(),
-                &time,
+                time,
                 self.inner.as_ptr(),
                 parameters,
                 FLAGS,
@@ -499,6 +517,20 @@ impl CertificateStore {
             _ => None,
         })
     }
+}
+
+#[allow(clippy::as_conversions)]
+fn unix_time_to_filetime(now: pki_types::UnixTime) -> Option<FILETIME> {
+    // FILETIME counts 100 ns intervals from January 1, 1601.
+    const SECONDS_TO_UNIX_EPOCH: u64 = 11_644_473_600;
+    let intervals = now
+        .as_secs()
+        .checked_add(SECONDS_TO_UNIX_EPOCH)?
+        .checked_mul(10_000_000)?;
+    Some(FILETIME {
+        dwLowDateTime: intervals as u32,
+        dwHighDateTime: (intervals >> 32) as u32,
+    })
 }
 
 // `windows-sys` >= 0.60
@@ -645,7 +677,8 @@ impl Verifier {
             .chain(Some(0))
             .collect();
 
-        let mut cert_chain = store.new_chain_in(&primary_cert, now, store.engine.as_ref())?;
+        let time = unix_time_to_filetime(now).ok_or(TlsError::FailedToGetCurrentTime)?;
+        let mut cert_chain = store.new_chain_in(&primary_cert, &time, store.engine.as_ref())?;
 
         // We only use `TrustStatus` here because it hasn't had verification performed on it.
         // SAFETY: The pointer is guaranteed to be non-null.
@@ -665,7 +698,7 @@ impl Verifier {
                 store.add_cert(cert)?;
             }
 
-            cert_chain = store.new_chain_in(&primary_cert, now, self.extra_roots.as_ref())?;
+            cert_chain = store.new_chain_in(&primary_cert, &time, self.extra_roots.as_ref())?;
         }
 
         let status = cert_chain.verify_chain_policy(server)?;
@@ -677,20 +710,19 @@ impl Verifier {
         // Only map the errors we have tests for.
         #[allow(clippy::as_conversions)]
         let win_error = status.dwError as i32;
-        Err(match win_error {
-            CERT_E_CN_NO_MATCH | CERT_E_INVALID_NAME => {
-                InvalidCertificate(CertificateError::NotValidForName)
-            }
-            CRYPT_E_REVOKED => InvalidCertificate(CertificateError::Revoked),
-            CERT_E_EXPIRED => InvalidCertificate(CertificateError::Expired),
-            CERT_E_UNTRUSTEDROOT => InvalidCertificate(CertificateError::UnknownIssuer),
-            CERT_E_WRONG_USAGE => InvalidCertificate(CertificateError::InvalidPurpose),
-            error_num => {
-                let err = std::io::Error::from_raw_os_error(error_num);
-                // The included error message has both the description and raw OS error code.
-                invalid_certificate(err.to_string())
-            }
-        })
+        let cert_error = match win_error {
+            CERT_E_CN_NO_MATCH | CERT_E_INVALID_NAME => Some(CertificateError::NotValidForName),
+            CRYPT_E_REVOKED => Some(CertificateError::Revoked),
+            CERT_E_EXPIRED => cert_chain.time_validity_error(&status, &time),
+            CERT_E_UNTRUSTEDROOT => Some(CertificateError::UnknownIssuer),
+            CERT_E_WRONG_USAGE => Some(CertificateError::InvalidPurpose),
+            _ => None,
+        };
+        Err(cert_error.map(InvalidCertificate).unwrap_or_else(|| {
+            let err = std::io::Error::from_raw_os_error(win_error);
+            // The included error message has both the description and raw OS error code.
+            invalid_certificate(err.to_string())
+        }))
     }
 }
 
