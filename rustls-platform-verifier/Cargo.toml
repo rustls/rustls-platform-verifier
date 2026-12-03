@@ -26,8 +26,9 @@ cert-logging = ["base64"]
 docsrs = ["jni"]
 
 [dependencies]
-rustls = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.2", default-features = false, features = ["webpki"] }
-rustls-ring = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.2", default-features = false, features = ["std"], optional = true }
+pki-types = { package = "rustls-pki-types", version = "1", features = ["std"] }
+rustls = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.3", default-features = false, features = ["webpki"] }
+rustls-ring = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.3", default-features = false, features = ["std"], optional = true }
 log = { version = "0.4" }
 base64 = { version = "0.22", optional = true } # Only used when the `cert-logging` feature is enabled.
 jni = { version = "0.22.4", default-features = false, optional = true } # Only used during doc generation
@@ -36,7 +37,7 @@ jni = { version = "0.22.4", default-features = false, optional = true } # Only u
 rustls-native-certs = "0.8"
 
 [target.'cfg(target_os = "android")'.dependencies]
-rustls-platform-verifier-android = { path = "../android-release-support", version = "0.2.0" }
+rustls-platform-verifier-android = { path = "../android-release-support", version = "0.2.1" }
 jni = { version = "0.22", default-features = false }
 android_logger = { version = "0.15", optional = true } # Only used during testing.
 
@@ -48,14 +49,15 @@ core-foundation = "0.10"
 core-foundation-sys = "0.8"
 security-framework = "3.5.0"
 security-framework-sys = "2.15"
+x509-cert = { version = "0.2", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 windows-link = "0.101"
 
 [dev-dependencies]
-rustls = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.2", default-features = false, features = ["webpki"] }
-rustls-ring = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.2", default-features = false, features = ["std"] }
-rustls-util = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.2", default-features = false }
+rustls = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.3", default-features = false, features = ["std", "webpki"] }
+rustls-ring = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.3", default-features = false, features = ["std"] }
+rustls-util = { git = "https://github.com/rustls/rustls.git", branch = "main", version = "0.24.0-dev.3", default-features = false }
 similar-asserts = "2"
 webpki-root-certs = "1"
 windows-bindgen = "0.101"

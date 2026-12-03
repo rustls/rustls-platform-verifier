@@ -8,7 +8,6 @@ use rustls::client::danger::{
 use rustls::client::WebPkiServerVerifier;
 use rustls::crypto::{CryptoProvider, SignatureScheme, VerifiedIdentity};
 use rustls::error::{CertificateError, OtherError};
-use rustls::pki_types;
 use rustls::Error as TlsError;
 
 use super::log_server_cert;

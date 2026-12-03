@@ -13,12 +13,12 @@ use rustls::crypto::{
     SignatureScheme, VerifiedIdentity,
 };
 use rustls::error::{CertificateError, OtherError};
-use rustls::pki_types;
 use rustls::Error as TlsError;
 use security_framework::{
     certificate::SecCertificate, policy::SecPolicy, secure_transport::SslProtocolSide,
     trust::SecTrust,
 };
+use x509_cert::{der::Decode, Certificate};
 
 use super::log_server_cert;
 use crate::verification::invalid_certificate;
@@ -45,6 +45,33 @@ fn system_time_to_cfdate(time: pki_types::UnixTime) -> Result<CFDate, TlsError> 
         .checked_sub(unix_adjustment)
         .ok_or(TlsError::FailedToGetCurrentTime)
         .map(|epoch| CFDate::new(epoch as f64))
+}
+
+// SecTrustCopyCertificateChain requires macOS 12 or iOS 15. The indexed API also works on
+// older versions. The caller has evaluated this trust object and owns it exclusively.
+#[allow(deprecated)]
+fn evaluated_chain_expiry(trust: &SecTrust, leaf: &[u8]) -> Option<pki_types::UnixTime> {
+    let mut expiry = certificate_expiry(leaf)?;
+
+    // The final certificate is the trust anchor. Include the leaf even when it is itself
+    // directly trusted and is the only certificate in the chain.
+    for index in 1..trust.certificate_count() - 1 {
+        let certificate = trust.certificate_at_index(index)?;
+        expiry = expiry.min(certificate_expiry(&certificate.to_der())?);
+    }
+
+    Some(expiry)
+}
+
+fn certificate_expiry(der: &[u8]) -> Option<pki_types::UnixTime> {
+    let certificate = Certificate::from_der(der).ok()?;
+    Some(pki_types::UnixTime::since_unix_epoch(
+        certificate
+            .tbs_certificate
+            .validity
+            .not_after
+            .to_unix_duration(),
+    ))
 }
 
 /// A TLS certificate verifier that utilizes the Apple platform certificate facilities.
@@ -113,8 +140,9 @@ impl Verifier {
         &self,
         certificates: &CertificateIdentity<'_>,
         identity: &ServerIdentity<'_, '_>,
-    ) -> Result<(), TlsError> {
-        let certificates: Vec<SecCertificate> = std::iter::once(certificates.end_entity.as_ref())
+    ) -> Result<Option<pki_types::UnixTime>, TlsError> {
+        let leaf = certificates.end_entity.as_ref();
+        let certificates: Vec<SecCertificate> = std::iter::once(leaf)
             .chain(certificates.intermediates.iter().map(|cert| cert.as_ref()))
             .map(|cert| {
                 SecCertificate::from_der(cert)
@@ -221,7 +249,7 @@ impl Verifier {
         }
 
         let trust_error = match trust_evaluation.evaluate_with_error() {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(evaluated_chain_expiry(&trust_evaluation, leaf)),
             Err(e) => e,
         };
 
@@ -271,7 +299,10 @@ impl ServerVerifier for Verifier {
         log_server_cert(&certificates.end_entity);
 
         match self.verify_certificate(certificates, identity) {
-            Ok(()) => Ok(VerifiedIdentity::assertion(identity.identity.clone())),
+            Ok(expiry) => Ok(VerifiedIdentity::assertion(
+                identity.identity.clone(),
+                expiry,
+            )),
             Err(e) => {
                 // This error only tells us what the system errored with, so it doesn't leak anything
                 // sensitive.

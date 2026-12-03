@@ -4,6 +4,7 @@
 //! # Re-generating the test data
 //!
 //! `cd src/tests/verification_mock && go run ca.go`
+//! Then update `verification_time()` and `INTERMEDIATE_EXPIRY` to match the new certificates.
 //!
 //! # Repeatability and Self-containedness
 //!
@@ -89,6 +90,9 @@ macro_rules! no_error {
 const ROOT1: pki_types::CertificateDer<'static> =
     pki_types::CertificateDer::from_slice(include_bytes!("root1.crt"));
 const ROOT1_INT1: &[u8] = include_bytes!("root1-int1.crt");
+// 2027-09-09 11:44 UTC, the notAfter of root1-int1.crt.
+const INTERMEDIATE_EXPIRY: pki_types::UnixTime =
+    pki_types::UnixTime::since_unix_epoch(Duration::from_secs(1_820_490_240));
 const ROOT1_INT1_EXAMPLE_COM_GOOD: &[u8] = include_bytes!("root1-int1-ee_example.com-good.crt");
 const ROOT1_INT1_LOCALHOST_IPV4_GOOD: &[u8] = include_bytes!("root1-int1-ee_127.0.0.1-good.crt");
 const ROOT1_INT1_LOCALHOST_IPV6_GOOD: &[u8] = include_bytes!("root1-int1-ee_1-good.crt");
@@ -406,7 +410,8 @@ fn test_with_mock_root<E: std::error::Error + PartialEq + 'static>(
     let result = verifier.verify_identity(&identity);
 
     if let Ok(verified) = &result {
-        assert_eq!(verified.identity(), &presented_identity);
+        assert_eq!(verified.identity, presented_identity);
+        assert_eq!(verified.expiry, Some(INTERMEDIATE_EXPIRY));
     }
 
     assert_cert_error_eq(
