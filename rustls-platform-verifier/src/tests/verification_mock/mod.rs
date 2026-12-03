@@ -4,6 +4,7 @@
 //! # Re-generating the test data
 //!
 //! `cd src/tests/verification_mock && go run ca.go`
+//! Then update `verification_time()` and `INTERMEDIATE_EXPIRY` to match the new certificates.
 //!
 //! # Repeatability and Self-containedness
 //!
@@ -22,21 +23,26 @@
 ))]
 
 use core::time::Duration;
-use std::convert::TryFrom;
-use std::net::IpAddr;
-#[cfg(not(any(target_vendor = "apple", windows)))]
-use std::net::{Ipv4Addr, Ipv6Addr};
-use std::sync::Arc;
-
-use rustls::client::danger::ServerCertVerifier;
+use rustls::client::danger::{ServerIdentity, ServerVerifier};
+use rustls::crypto::Identity;
+use rustls::error::CertificateError;
+#[cfg(not(windows))]
+use rustls::error::OtherError;
 use rustls::pki_types;
 #[cfg(not(any(target_vendor = "apple", windows)))]
 use rustls::pki_types::{DnsName, ServerName};
-use rustls::{CertificateError, Error as TlsError, OtherError};
+use rustls::Error as TlsError;
+use std::convert::TryFrom;
+use std::iter;
+use std::net::IpAddr;
+#[cfg(not(any(target_vendor = "apple", windows)))]
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use super::TestCase;
 use crate::tests::{assert_cert_error_eq, test_provider};
-use crate::verification::{EkuError, Verifier};
+#[cfg(not(windows))]
+use crate::verification::EkuError;
+use crate::verification::Verifier;
 
 macro_rules! mock_root_test_cases {
     { $( $name:ident [ $target:meta ] => $test_case:expr ),+ , } => {
@@ -84,6 +90,9 @@ macro_rules! no_error {
 const ROOT1: pki_types::CertificateDer<'static> =
     pki_types::CertificateDer::from_slice(include_bytes!("root1.crt"));
 const ROOT1_INT1: &[u8] = include_bytes!("root1-int1.crt");
+// 2027-09-09 11:44 UTC, the notAfter of root1-int1.crt.
+const INTERMEDIATE_EXPIRY: pki_types::UnixTime =
+    pki_types::UnixTime::since_unix_epoch(Duration::from_secs(1_820_490_240));
 const ROOT1_INT1_EXAMPLE_COM_GOOD: &[u8] = include_bytes!("root1-int1-ee_example.com-good.crt");
 const ROOT1_INT1_LOCALHOST_IPV4_GOOD: &[u8] = include_bytes!("root1-int1-ee_127.0.0.1-good.crt");
 const ROOT1_INT1_LOCALHOST_IPV6_GOOD: &[u8] = include_bytes!("root1-int1-ee_1-good.crt");
@@ -119,13 +128,11 @@ pub(super) fn verification_without_mock_root() {
     // Similarly on UNIX platforms using the Webpki verifier, it can't fetch extra certificates through
     // AIA chasing or other mechanisms, and so we know this test will correctly verify an unknown
     // root in a chain fails validation.
-    let result = verifier.verify_server_cert(
-        &end_entity,
-        &intermediates,
-        &server_name,
-        &[],
-        verification_time(),
-    );
+    let identity =
+        Identity::from_cert_chain(iter::once(end_entity).chain(intermediates).collect()).unwrap();
+    let identity = ServerIdentity::new(&identity, &server_name, verification_time());
+
+    let result = verifier.verify_identity(&identity);
 
     assert_eq!(
         result.map(|_| ()),
@@ -321,8 +328,14 @@ mock_root_test_cases! {
         chain: &[include_bytes!("root1-int1-ee_example.com-wrong_eku.crt"), ROOT1_INT1],
         stapled_ocsp: None,
         verification_time: verification_time(),
+        #[cfg(windows)]
+        expected_result: Err(TlsError::InvalidCertificate(CertificateError::InvalidPurpose)),
+        #[cfg(not(windows))]
         expected_result: Err(TlsError::InvalidCertificate(
-            CertificateError::Other(OtherError(Arc::from(EkuError))))),
+            CertificateError::Other(OtherError::new(EkuError)))),
+        #[cfg(windows)]
+        other_error: no_error!(),
+        #[cfg(not(windows))]
         other_error: Some(EkuError),
     },
     wrong_eku_ipv4 [ any(windows, unix) ] => TestCase {
@@ -330,8 +343,14 @@ mock_root_test_cases! {
         chain: &[include_bytes!("root1-int1-ee_127.0.0.1-wrong_eku.crt"), ROOT1_INT1],
         stapled_ocsp: None,
         verification_time: verification_time(),
+        #[cfg(windows)]
+        expected_result: Err(TlsError::InvalidCertificate(CertificateError::InvalidPurpose)),
+        #[cfg(not(windows))]
         expected_result: Err(TlsError::InvalidCertificate(
-            CertificateError::Other(OtherError(Arc::from(EkuError))))),
+            CertificateError::Other(OtherError::new(EkuError)))),
+        #[cfg(windows)]
+        other_error: no_error!(),
+        #[cfg(not(windows))]
         other_error: Some(EkuError),
     },
     wrong_eku_ipv6 [ any(windows, unix) ] => TestCase {
@@ -339,8 +358,14 @@ mock_root_test_cases! {
         chain: &[include_bytes!("root1-int1-ee_1-wrong_eku.crt"), ROOT1_INT1],
         stapled_ocsp: None,
         verification_time: verification_time(),
+        #[cfg(windows)]
+        expected_result: Err(TlsError::InvalidCertificate(CertificateError::InvalidPurpose)),
+        #[cfg(not(windows))]
         expected_result: Err(TlsError::InvalidCertificate(
-            CertificateError::Other(OtherError(Arc::from(EkuError))))),
+            CertificateError::Other(OtherError::new(EkuError)))),
+        #[cfg(windows)]
+        other_error: no_error!(),
+        #[cfg(not(windows))]
         other_error: Some(EkuError),
     },
 }
@@ -373,13 +398,21 @@ fn test_with_mock_root<E: std::error::Error + PartialEq + 'static>(
         assert!(matches!(server_name, pki_types::ServerName::DnsName(_)));
     }
 
-    let result = verifier.verify_server_cert(
-        &end_entity,
-        &intermediates,
+    let presented_identity =
+        Identity::from_cert_chain(iter::once(end_entity).chain(intermediates).collect()).unwrap();
+    let mut identity = ServerIdentity::new(
+        &presented_identity,
         &server_name,
-        test_case.stapled_ocsp.unwrap_or(&[]),
         test_case.verification_time,
     );
+    identity.ocsp_response = test_case.stapled_ocsp.unwrap_or(&[]);
+
+    let result = verifier.verify_identity(&identity);
+
+    if let Ok(verified) = &result {
+        assert_eq!(verified.identity, presented_identity);
+        assert_eq!(verified.expiry, Some(INTERMEDIATE_EXPIRY));
+    }
 
     assert_cert_error_eq(
         &result.map(|_| ()),
