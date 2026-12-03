@@ -43,6 +43,7 @@ private enum class StatusCode(val value: Int) {
 private class VerificationResult(
     status: StatusCode,
     @Suppress("unused") val message: String? = null,
+    @Suppress("unused") val notAfterMillis: Long = 0,
 ) {
     @Suppress("unused")
     private val code: Int = status.value
@@ -280,11 +281,19 @@ internal object CertificateVerifier {
             return VerificationResult(StatusCode.UnknownCert, e.toString())
         }
 
+        // A directly trusted leaf is still subject to the above validity check.
+        // The last certificate in the verified chain is the trust anchor.
+        var notAfterMillis = endEntity.notAfter.time
+        for (index in 1 until validChain.lastIndex) {
+            notAfterMillis = minOf(notAfterMillis, validChain[index].notAfter.time)
+        }
+        val success = VerificationResult(StatusCode.Ok, notAfterMillis = notAfterMillis)
+
         // TEST ONLY: Mock test suite cannot attempt to check revocation status if no OSCP data has been stapled,
         // because Android requires certificates to an specify OCSP responder for network fetch in this case.
         // If in testing w/o OCSP stapled, short-circuit here - only prior checks apply.
         if (BuildConfig.TEST && (mockKeystore.size() != 0) && (ocspResponse == null)) {
-            return VerificationResult(StatusCode.Ok)
+            return success
         }
 
         // Try to check the revocation status of the cert, if it is supported.
@@ -320,7 +329,7 @@ internal object CertificateVerifier {
             // See https://github.com/rustls/rustls-platform-verifier/issues/69 as well.
             if (ocspResponse == null && !isKnownRoot(validChain.last())) {
                 // Chain validation must have succeeded by this point.
-                return VerificationResult(StatusCode.Ok)
+                return success
             }
 
             val parameters = PKIXBuilderParameters(keystore, null)
@@ -364,7 +373,7 @@ internal object CertificateVerifier {
             Log.w(TAG, "did not attempt to validate OCSP due to Android version")
         }
 
-        return VerificationResult(StatusCode.Ok)
+        return success
     }
 
     private fun verifyCertUsage(certificate: X509Certificate, allowedEkus: Array<String>): Boolean {

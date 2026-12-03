@@ -115,6 +115,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "base64ct"
+version = "1.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -209,6 +215,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "const-oid"
+version = "0.9.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2459377285ad874054d797f3ccebf984978aa39129f6eafde5cdc8315b612f8"
+
+[[package]]
 name = "core-foundation"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -261,6 +273,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4583a4551df46e2792f82ceeac45e850d2e2d5debba0b91f102385cda5b11f06"
 
 [[package]]
+name = "der"
+version = "0.7.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7c1832837b905bbfb5101e07cc24c8deddf52f93225eee6ead5f4d63d53ddcb"
+dependencies = [
+ "const-oid",
+ "der_derive",
+ "flagset",
+ "zeroize",
+]
+
+[[package]]
 name = "der-parser"
 version = "10.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -272,6 +296,17 @@ dependencies = [
  "num-bigint 0.4.8",
  "num-traits",
  "rusticata-macros",
+]
+
+[[package]]
+name = "der_derive"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8034092389675178f570469e6c3b0465d3d30b4505c294a6550db47f3c17ad18"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -318,6 +353,12 @@ name = "find-msvc-tools"
 version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8"
+
+[[package]]
+name = "flagset"
+version = "0.4.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b7ac824320a75a52197e8f2d787f6a38b6718bb6897a35142d749af3c0e8f4fe"
 
 [[package]]
 name = "form_urlencoded"
@@ -1114,18 +1155,18 @@ dependencies = [
  "aws-lc-rs",
  "once_cell",
  "rustls-pki-types",
- "rustls-webpki 0.103.16",
+ "rustls-webpki 0.103.17",
  "subtle",
  "zeroize",
 ]
 
 [[package]]
 name = "rustls"
-version = "0.24.0-dev.2"
-source = "git+https://github.com/rustls/rustls.git?branch=main#35a8f439137d45ed18962807d38684b0c6bc6e3f"
+version = "0.24.0-dev.3"
+source = "git+https://github.com/rustls/rustls.git?branch=main#105b4f8fdcc0fee06e2eeea04672bc9367f347d5"
 dependencies = [
  "rustls-pki-types",
- "rustls-webpki 0.104.0-alpha.8",
+ "rustls-webpki 0.104.0-alpha.9",
  "subtle",
  "zeroize",
 ]
@@ -1165,8 +1206,8 @@ dependencies = [
  "once_cell",
  "rustls 0.23.46",
  "rustls-native-certs",
- "rustls-platform-verifier-android 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
- "rustls-webpki 0.103.16",
+ "rustls-platform-verifier-android 0.2.0",
+ "rustls-webpki 0.103.17",
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
@@ -1183,9 +1224,10 @@ dependencies = [
  "core-foundation-sys",
  "jni",
  "log",
- "rustls 0.24.0-dev.2",
+ "rustls 0.24.0-dev.3",
  "rustls-native-certs",
- "rustls-platform-verifier-android 0.2.0",
+ "rustls-pki-types",
+ "rustls-platform-verifier-android 0.2.1",
  "rustls-ring",
  "rustls-util",
  "security-framework",
@@ -1194,16 +1236,7 @@ dependencies = [
  "webpki-root-certs",
  "windows-bindgen",
  "windows-link 0.101.0",
-]
-
-[[package]]
-name = "rustls-platform-verifier-android"
-version = "0.2.0"
-dependencies = [
- "rustls 0.23.46",
- "similar-asserts",
- "tokio",
- "webpki-ccadb",
+ "x509-cert",
 ]
 
 [[package]]
@@ -1213,12 +1246,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
 
 [[package]]
+name = "rustls-platform-verifier-android"
+version = "0.2.1"
+dependencies = [
+ "rustls 0.23.46",
+ "similar-asserts",
+ "tokio",
+ "webpki-ccadb",
+]
+
+[[package]]
 name = "rustls-ring"
-version = "0.24.0-dev.2"
-source = "git+https://github.com/rustls/rustls.git?branch=main#35a8f439137d45ed18962807d38684b0c6bc6e3f"
+version = "0.24.0-dev.3"
+source = "git+https://github.com/rustls/rustls.git?branch=main#105b4f8fdcc0fee06e2eeea04672bc9367f347d5"
 dependencies = [
  "ring",
- "rustls 0.24.0-dev.2",
+ "rustls 0.24.0-dev.3",
  "rustls-pki-types",
  "subtle",
  "zeroize",
@@ -1226,10 +1269,10 @@ dependencies = [
 
 [[package]]
 name = "rustls-util"
-version = "0.24.0-dev.2"
-source = "git+https://github.com/rustls/rustls.git?branch=main#35a8f439137d45ed18962807d38684b0c6bc6e3f"
+version = "0.24.0-dev.3"
+source = "git+https://github.com/rustls/rustls.git?branch=main#105b4f8fdcc0fee06e2eeea04672bc9367f347d5"
 dependencies = [
- "rustls 0.24.0-dev.2",
+ "rustls 0.24.0-dev.3",
 ]
 
 [[package]]
@@ -1246,9 +1289,9 @@ dependencies = [
 
 [[package]]
 name = "rustls-webpki"
-version = "0.104.0-alpha.8"
+version = "0.104.0-alpha.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4f05eb03bb89c8b88908947d1add6fbe564e58db7b686dbda59691aaec0e450"
+checksum = "8180a98d9218fd7c5164f44184e58de0c77b1843e4393a6ffc537d1a08d49b7c"
 dependencies = [
  "rustls-pki-types",
  "untrusted",
@@ -1418,6 +1461,16 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "spki"
+version = "0.7.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d91ed6c858b01f942cd56b37a94b3e0a1798290327d1236e4d9cf4eaca44d29d"
+dependencies = [
+ "base64ct",
+ "der",
 ]
 
 [[package]]
@@ -1814,7 +1867,7 @@ dependencies = [
  "num-bigint 0.5.1",
  "reqwest",
  "rustls-pki-types",
- "rustls-webpki 0.103.16",
+ "rustls-webpki 0.103.17",
  "serde",
  "serde_json",
  "url",
@@ -1963,6 +2016,17 @@ name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ad82d2a33cdc9674dc7465672f271e096168fcdbe0f799d9e6db8c5892679dc"
+
+[[package]]
+name = "x509-cert"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1301e935010a701ae5f8655edc0ad17c44bad3ac5ce8c39185f75453b720ae94"
+dependencies = [
+ "const-oid",
+ "der",
+ "spki",
+]
 
 [[package]]
 name = "x509-parser"

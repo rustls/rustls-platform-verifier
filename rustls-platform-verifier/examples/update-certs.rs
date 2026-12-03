@@ -34,10 +34,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stream.write_all(format!("GET / HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())?;
         stream.flush()?;
 
-        let Some(Identity::X509(certs)) = stream
-            .conn
-            .peer_identity()
-            .map(|identity| identity.identity())
+        let Some(Identity::X509(certs)) = stream.conn.peer_identity().map(|peer| &peer.identity)
         else {
             eprintln!("no certificates received for {host}");
             continue;

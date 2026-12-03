@@ -21,10 +21,11 @@
 use std::{
     convert::TryInto,
     hash::{Hash, Hasher},
-    mem::{self, MaybeUninit},
+    mem::{self, size_of},
     os::raw::c_void,
     ptr::{self, NonNull},
     sync::Arc,
+    time::Duration,
 };
 
 use rustls::client::danger::{
@@ -35,7 +36,6 @@ use rustls::crypto::{
     SignatureScheme, VerifiedIdentity,
 };
 use rustls::error::CertificateError;
-use rustls::pki_types;
 use rustls::{Error as TlsError, Error::InvalidCertificate};
 
 #[allow(
@@ -155,6 +155,18 @@ unsafe impl ZeroedWithSize for CERT_CHAIN_ENGINE_CONFIG {
     }
 }
 
+const SECONDS_FROM_WINDOWS_TO_UNIX_EPOCH: u64 = 11_644_473_600;
+const FILETIME_TICKS_PER_SECOND: u64 = 10_000_000;
+
+fn unix_time(time: FILETIME) -> Option<pki_types::UnixTime> {
+    let ticks = (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    let seconds =
+        (ticks / FILETIME_TICKS_PER_SECOND).checked_sub(SECONDS_FROM_WINDOWS_TO_UNIX_EPOCH)?;
+    Some(pki_types::UnixTime::since_unix_epoch(Duration::from_secs(
+        seconds,
+    )))
+}
+
 struct CertChain {
     inner: NonNull<CERT_CHAIN_CONTEXT>,
 }
@@ -176,7 +188,10 @@ impl CertChain {
         // `extra_params` outlives `params`.
         params.pvExtraPolicyPara = NonNull::from(&mut extra_params).cast::<c_void>().as_ptr();
 
-        let mut status: MaybeUninit<CERT_CHAIN_POLICY_STATUS> = MaybeUninit::uninit();
+        let mut status = CERT_CHAIN_POLICY_STATUS {
+            cbSize: size_of::<CERT_CHAIN_POLICY_STATUS>().try_into().unwrap(),
+            ..Default::default()
+        };
 
         // SAFETY: The certificate chain is non-null, `params` is valid for reads, and its valid to write to `status`.
         let res = unsafe {
@@ -184,7 +199,7 @@ impl CertChain {
                 CERT_CHAIN_POLICY_SSL,
                 self.inner.as_ptr(),
                 &mut params,
-                status.as_mut_ptr(),
+                &mut status,
             )
         };
 
@@ -196,10 +211,51 @@ impl CertChain {
             )));
         }
 
-        // SAFETY: The verification call was checked to have succeeded, so the status
-        // is written correctly and initialized.
-        let status = unsafe { status.assume_init() };
         Ok(status)
+    }
+
+    fn verified_expiry(&self) -> Option<pki_types::UnixTime> {
+        // SAFETY: The chain context is owned by self and remains alive throughout the traversal.
+        let context = unsafe { self.inner.as_ref() };
+        let chains = NonNull::new(context.rgpChain)?;
+        let chain_count = usize::try_from(context.cChain).ok()?;
+        // SAFETY: rgpChain has cChain entries owned by the live context.
+        let chains = unsafe { std::slice::from_raw_parts(chains.as_ptr(), chain_count) };
+        let mut expiry: Option<pki_types::UnixTime> = None;
+
+        // The simple chains in this context are connected. Alternative paths, if present, are
+        // stored separately in rgpLowerQualityChainContext and were not accepted by policy.
+        for (chain_index, chain) in chains.iter().enumerate() {
+            // SAFETY: Each simple chain is owned by the live context.
+            let chain = unsafe { chain.as_ref()? };
+            let elements = NonNull::new(chain.rgpElement)?;
+            if chain.cElement == 0 {
+                return None;
+            }
+
+            // Omit the terminal trust anchor, except when it is also the server certificate.
+            let element_count =
+                if chain_index + 1 == chain_count && (chain_index != 0 || chain.cElement > 1) {
+                    chain.cElement - 1
+                } else {
+                    chain.cElement
+                };
+            let element_count = usize::try_from(element_count).ok()?;
+            // SAFETY: rgpElement has cElement entries owned by the live chain.
+            let elements = unsafe { std::slice::from_raw_parts(elements.as_ptr(), element_count) };
+            for element in elements {
+                // SAFETY: Each element and its certificate context and decoded information are
+                // owned by the live chain.
+                let not_after = unsafe {
+                    let element = element.as_ref()?;
+                    let certificate = element.pCertContext.as_ref()?;
+                    certificate.pCertInfo.as_ref()?.NotAfter
+                };
+                let not_after = unix_time(not_after)?;
+                expiry = Some(expiry.map_or(not_after, |current| current.min(not_after)));
+            }
+        }
+        expiry
     }
 }
 
@@ -454,17 +510,13 @@ impl CertificateStore {
 
         #[allow(clippy::as_conversions)]
         let mut time = {
-            /// Seconds between Jan 1st, 1601 and Jan 1, 1970.
-            const UNIX_ADJUSTMENT: std::time::Duration =
-                std::time::Duration::from_secs(11_644_473_600);
-
-            let since_unix_epoch = now.as_secs();
-
-            // Convert the duration from the UNIX epoch to the Window one, and then convert
-            // the result into a `FILETIME` structure.
-
-            let since_windows_epoch = since_unix_epoch + UNIX_ADJUSTMENT.as_secs();
-            let intervals = (since_windows_epoch * 1_000_000_000) / 100;
+            let intervals = now
+                .as_secs()
+                .checked_add(SECONDS_FROM_WINDOWS_TO_UNIX_EPOCH)
+                .and_then(|seconds| seconds.checked_mul(FILETIME_TICKS_PER_SECOND))
+                .ok_or_else(|| {
+                    invalid_certificate("Certificate verification time is out of range")
+                })?;
 
             FILETIME {
                 dwLowDateTime: (intervals & u32::MAX as u64) as u32,
@@ -583,12 +635,12 @@ impl Verifier {
 
     /// Verifies a certificate and its chain for the specified `server`.
     ///
-    /// Return `Ok(())` if the certificate was valid.
+    /// Returns the expiry of the verified path when available.
     fn verify_certificate(
         &self,
         certificates: &CertificateIdentity<'_>,
         identity: &ServerIdentity<'_, '_>,
-    ) -> Result<(), TlsError> {
+    ) -> Result<Option<pki_types::UnixTime>, TlsError> {
         #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
         let mut store = match self.test_only_root_ca_override.as_ref() {
             Some(test_only_root_ca_override) => {
@@ -668,7 +720,7 @@ impl Verifier {
         let status = cert_chain.verify_chain_policy(server)?;
 
         if status.dwError == 0 {
-            return Ok(());
+            return Ok(cert_chain.verified_expiry());
         }
 
         // Only map the errors we have tests for.
@@ -706,7 +758,10 @@ impl ServerVerifier for Verifier {
         log_server_cert(&certificates.end_entity);
 
         match self.verify_certificate(certificates, identity) {
-            Ok(()) => Ok(VerifiedIdentity::assertion(identity.identity.clone())),
+            Ok(expiry) => Ok(VerifiedIdentity::assertion(
+                identity.identity.clone(),
+                expiry,
+            )),
             Err(e) => {
                 // SAFETY:
                 // Errors are our own custom errors, WinAPI errors, or static strings.

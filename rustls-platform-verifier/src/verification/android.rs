@@ -2,7 +2,10 @@ use std::{
     hash::{Hash, Hasher},
     iter,
     sync::Arc,
+    time::Duration,
 };
+
+use pki_types::UnixTime;
 
 use jni::{
     jni_sig, jni_str,
@@ -18,8 +21,6 @@ use rustls::crypto::{
     SignatureScheme, VerifiedIdentity,
 };
 use rustls::error::{CertificateError, OtherError};
-#[cfg(any(test, feature = "ffi-testing"))]
-use rustls::pki_types;
 use rustls::Error as TlsError;
 use rustls::Error::InvalidCertificate;
 
@@ -32,7 +33,7 @@ static CERT_VERIFIER_CLASS: CachedClass =
 // Note: Keep these in sync with the Kotlin enum.
 #[derive(Debug)]
 enum VerifierStatus {
-    Ok,
+    Ok(UnixTime),
     Unavailable,
     Expired,
     UnknownCert,
@@ -101,7 +102,7 @@ impl Verifier {
         &self,
         certificates: &CertificateIdentity<'_>,
         identity: &ServerIdentity<'_, '_>,
-    ) -> Result<(), TlsError> {
+    ) -> Result<UnixTime, TlsError> {
         let certificate_chain = iter::once(&certificates.end_entity)
             .chain(&certificates.intermediates)
             .map(|cert| cert.as_ref())
@@ -205,7 +206,7 @@ impl Verifier {
                 )?
                 .l()?;
 
-            Ok(extract_result_info(cx.env, result))
+            Ok(extract_result_info(cx.env, result)?)
         });
 
         match verification_result {
@@ -215,12 +216,13 @@ impl Verifier {
                 // The branches which unwrap it will never fail since the Kotlin side always sets it
                 // for the variants.
                 match status {
-                    VerifierStatus::Ok => {
+                    VerifierStatus::Ok(expiry) => {
                         // If everything else was OK, check the hostname.
                         rustls::client::verify_server_name(
                             &rustls::server::ParsedCertificate::try_from(&certificates.end_entity)?,
                             identity.server_name,
-                        )
+                        )?;
+                        Ok(expiry)
                     }
                     VerifierStatus::Unavailable => Err(TlsError::General(String::from(
                         "No system trust stores available",
@@ -249,14 +251,25 @@ impl Verifier {
     }
 }
 
-fn extract_result_info(env: &mut Env<'_>, result: JObject<'_>) -> (VerifierStatus, Option<String>) {
+fn extract_result_info(
+    env: &mut Env<'_>,
+    result: JObject<'_>,
+) -> jni::errors::Result<(VerifierStatus, Option<String>)> {
     let status_code = env
         .get_field(&result, jni_str!("code"), jni_sig!(jint))
-        .and_then(|code| code.i())
-        .unwrap();
+        .and_then(|code| code.i())?;
 
     let status = match status_code {
-        0 => VerifierStatus::Ok,
+        0 => {
+            let millis = env
+                .get_field(&result, jni_str!("notAfterMillis"), jni_sig!(jlong))?
+                .j()?;
+            let Ok(millis) = u64::try_from(millis) else {
+                return Ok((VerifierStatus::Expired, None));
+            };
+            let expiry = UnixTime::since_unix_epoch(Duration::from_millis(millis));
+            return Ok((VerifierStatus::Ok(expiry), None));
+        }
         1 => VerifierStatus::Unavailable,
         2 => VerifierStatus::Expired,
         3 => VerifierStatus::UnknownCert,
@@ -278,9 +291,8 @@ fn extract_result_info(env: &mut Env<'_>, result: JObject<'_>) -> (VerifierStatu
                     .and_then(|s| s.try_to_string(env))
                     .ok()
             }
-        })
-        .unwrap();
-    (status, msg)
+        })?;
+    Ok((status, msg))
 }
 
 #[cfg_attr(docsrs, doc(cfg(all())))]
@@ -300,7 +312,10 @@ impl ServerVerifier for Verifier {
         log_server_cert(&certificates.end_entity);
 
         match self.verify_certificate(certificates, identity) {
-            Ok(()) => Ok(VerifiedIdentity::assertion(identity.identity.clone())),
+            Ok(expiry) => Ok(VerifiedIdentity::assertion(
+                identity.identity.clone(),
+                Some(expiry),
+            )),
             Err(e) => {
                 // This error only tells us what the system errored with, so it doesn't leak anything
                 // sensitive.

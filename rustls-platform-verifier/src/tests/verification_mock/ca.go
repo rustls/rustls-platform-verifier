@@ -190,8 +190,9 @@ func generateInt(intName string, serial int64, now time.Time, caKey crypto.Signe
 		Subject: pkix.Name{
 			Organization: []string{intName},
 		},
-		NotBefore:             now.Add(-OneDay),
-		NotAfter:              now.Add(2 * OneYear),
+		NotBefore: now.Add(-OneDay),
+		// Keep the intermediate shorter-lived than the leaves to exercise path expiry.
+		NotAfter:              now.Add(2*OneYear - OneDay),
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
