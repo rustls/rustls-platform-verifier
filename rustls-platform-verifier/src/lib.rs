@@ -50,7 +50,7 @@ pub trait BuilderVerifierExt {
     /// ```rust
     /// use rustls::ClientConfig;
     /// use rustls_platform_verifier::BuilderVerifierExt;
-    /// let provider = std::sync::Arc::new(rustls_ring::DEFAULT_PROVIDER.clone());
+    /// let provider = std::sync::Arc::new(rustls_aws_lc_rs::DEFAULT_PROVIDER);
     /// let config = ClientConfig::builder(provider)
     ///     .with_platform_verifier()
     ///     .unwrap()
@@ -80,7 +80,7 @@ pub trait ConfigVerifierExt {
     /// ```rust
     /// use rustls::{ClientConfig, RootCertStore};
     /// use rustls_platform_verifier::ConfigVerifierExt;
-    /// let provider = std::sync::Arc::new(rustls_ring::DEFAULT_PROVIDER.clone());
+    /// let provider = std::sync::Arc::new(rustls_aws_lc_rs::DEFAULT_PROVIDER);
     /// let config = ClientConfig::builder(provider)
     ///     .with_root_certificates(RootCertStore::empty())
     ///     .with_no_client_auth()

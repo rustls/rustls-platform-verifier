@@ -144,7 +144,7 @@ fn configuration_hash_distinguishes_signature_algorithms() {
 }
 
 fn test_provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls_ring::DEFAULT_PROVIDER.clone())
+    Arc::new(rustls_aws_lc_rs::DEFAULT_PROVIDER)
 }
 
 #[cfg(all(test, not(target_os = "android")))]

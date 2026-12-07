@@ -10,7 +10,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (_, ignored) = roots.add_parsable_certificates(TLS_SERVER_ROOT_CERTS.iter().cloned());
     assert_eq!(ignored, 0, "{ignored} root certificates were ignored");
     let config = Arc::new(
-        ClientConfig::builder(Arc::new(rustls_ring::DEFAULT_PROVIDER.clone()))
+        ClientConfig::builder(Arc::new(rustls_aws_lc_rs::DEFAULT_PROVIDER))
             .with_root_certificates(roots)
             .with_no_client_auth()?,
     );

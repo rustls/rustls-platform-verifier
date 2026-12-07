@@ -508,7 +508,7 @@ dependencies = [
  "http",
  "hyper",
  "hyper-util",
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "tokio",
  "tokio-rustls",
  "tower-service",
@@ -956,7 +956,7 @@ dependencies = [
  "quinn-proto",
  "quinn-udp",
  "rustc-hash",
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "socket2",
  "thiserror",
  "tokio",
@@ -978,7 +978,7 @@ dependencies = [
  "rand_pcg",
  "ring",
  "rustc-hash",
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "rustls-pki-types",
  "slab",
  "thiserror",
@@ -1091,7 +1091,7 @@ dependencies = [
  "percent-encoding",
  "pin-project-lite",
  "quinn",
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "rustls-pki-types",
  "rustls-platform-verifier 0.7.1",
  "serde",
@@ -1163,10 +1163,22 @@ dependencies = [
 [[package]]
 name = "rustls"
 version = "0.24.0-dev.3"
-source = "git+https://github.com/rustls/rustls.git?branch=main#105b4f8fdcc0fee06e2eeea04672bc9367f347d5"
+source = "git+https://github.com/rustls/rustls.git?branch=main#f3572eba5111c330a7a101b588fc199a04cf08f7"
 dependencies = [
  "rustls-pki-types",
  "rustls-webpki 0.104.0-alpha.9",
+ "subtle",
+ "zeroize",
+]
+
+[[package]]
+name = "rustls-aws-lc-rs"
+version = "0.24.0-dev.3"
+source = "git+https://github.com/rustls/rustls.git?branch=main#f3572eba5111c330a7a101b588fc199a04cf08f7"
+dependencies = [
+ "aws-lc-rs",
+ "rustls 0.24.0-dev.3",
+ "rustls-pki-types",
  "subtle",
  "zeroize",
 ]
@@ -1204,7 +1216,7 @@ dependencies = [
  "jni",
  "log",
  "once_cell",
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "rustls-native-certs",
  "rustls-platform-verifier-android 0.2.0",
  "rustls-webpki 0.103.17",
@@ -1225,10 +1237,10 @@ dependencies = [
  "jni",
  "log",
  "rustls 0.24.0-dev.3",
+ "rustls-aws-lc-rs",
  "rustls-native-certs",
  "rustls-pki-types",
  "rustls-platform-verifier-android 0.2.1",
- "rustls-ring",
  "rustls-util",
  "security-framework",
  "security-framework-sys",
@@ -1249,28 +1261,16 @@ checksum = "eec689c0bc40ff2458a5977b6619cb718087084a18e02a131c599b62d05e1a5f"
 name = "rustls-platform-verifier-android"
 version = "0.2.1"
 dependencies = [
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "similar-asserts",
  "tokio",
  "webpki-ccadb",
 ]
 
 [[package]]
-name = "rustls-ring"
-version = "0.24.0-dev.3"
-source = "git+https://github.com/rustls/rustls.git?branch=main#105b4f8fdcc0fee06e2eeea04672bc9367f347d5"
-dependencies = [
- "ring",
- "rustls 0.24.0-dev.3",
- "rustls-pki-types",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "rustls-util"
 version = "0.24.0-dev.3"
-source = "git+https://github.com/rustls/rustls.git?branch=main#105b4f8fdcc0fee06e2eeea04672bc9367f347d5"
+source = "git+https://github.com/rustls/rustls.git?branch=main#f3572eba5111c330a7a101b588fc199a04cf08f7"
 dependencies = [
  "rustls 0.24.0-dev.3",
 ]
@@ -1636,7 +1636,7 @@ version = "0.26.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
- "rustls 0.23.46",
+ "rustls 0.23.47",
  "tokio",
 ]
 

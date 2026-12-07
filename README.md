@@ -93,7 +93,7 @@ To get a rustls `ClientConfig` configured to use the platform verifier, use:
 ```rust
 use rustls::ClientConfig;
 use rustls_platform_verifier::BuilderVerifierExt;
-let provider = std::sync::Arc::new(rustls_ring::DEFAULT_PROVIDER.clone());
+let provider = std::sync::Arc::new(rustls_aws_lc_rs::DEFAULT_PROVIDER);
 let config = ClientConfig::builder(provider)
     .with_platform_verifier()
     .unwrap()
