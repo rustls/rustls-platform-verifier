@@ -1,11 +1,7 @@
 #[cfg(any(windows, target_vendor = "apple"))]
 use std::sync::Arc;
 
-#[cfg(all(
-    any(unix, target_arch = "wasm32"),
-    not(target_os = "android"),
-    not(target_vendor = "apple"),
-))]
+#[cfg(all(any(unix, target_arch = "wasm32"), not(target_vendor = "apple")))]
 mod others;
 
 #[cfg(all(

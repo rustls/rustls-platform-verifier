@@ -17,7 +17,7 @@ pub struct Verifier {
     // We currently keep one set of certificates per-verifier so that
     // recreating the verifier will pull fresh root certificates from disk,
     // picking up on any changes that might have been made since.
-    inner: Arc<WebPkiServerVerifier>,
+    pub(crate) inner: Arc<WebPkiServerVerifier>,
 }
 
 impl Verifier {
@@ -32,6 +32,7 @@ impl Verifier {
     /// WebPKI, using root certificates provided by the platform and augmented by
     /// the provided extra root certificates.
     #[cfg_attr(docsrs, doc(cfg(not(target_os = "android"))))]
+    #[cfg(not(target_os = "android"))]
     pub fn new_with_extra_roots(
         extra_roots: impl IntoIterator<Item = pki_types::CertificateDer<'static>>,
         crypto_provider: Arc<CryptoProvider>,
@@ -41,6 +42,7 @@ impl Verifier {
 
     /// Creates a test-only TLS certificate verifier which trusts our fake root CA cert.
     #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn new_with_fake_root(
         root: pki_types::CertificateDer<'static>,
         crypto_provider: Arc<CryptoProvider>,
@@ -82,12 +84,7 @@ impl Verifier {
             root_store.add(cert)?;
         }
 
-        #[cfg(all(
-            unix,
-            not(target_os = "android"),
-            not(target_vendor = "apple"),
-            not(target_arch = "wasm32"),
-        ))]
+        #[cfg(all(unix, not(target_vendor = "apple"), not(target_arch = "wasm32")))]
         {
             let result = rustls_native_certs::load_native_certs();
             let (added, ignored) = root_store.add_parsable_certificates(result.certs);
