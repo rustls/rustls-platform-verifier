@@ -181,6 +181,8 @@
     <domain includeSubdomains="true">dnencrypt.crl.sectigo.com</domain>
     <domain includeSubdomains="true">dvtlsca2025-crl.e-szigno.hu</domain>
     <domain includeSubdomains="true">dvtlsca2026-crl.e-szigno.hu</domain>
+    <domain includeSubdomains="true">e384-dvtlsca2026-crl.e-szigno.hu</domain>
+    <domain includeSubdomains="true">e384-qtlsca2026-crl.e-szigno.hu</domain>
     <domain includeSubdomains="true">e5.c.lencr.org</domain>
     <domain includeSubdomains="true">e6.c.lencr.org</domain>
     <domain includeSubdomains="true">e7.c.lencr.org</domain>
