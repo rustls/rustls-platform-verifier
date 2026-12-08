@@ -58,7 +58,7 @@ windows-link = "0.101"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 similar-asserts = "2"
 webpki-root-certs = "1"
-windows-bindgen = "0.101"
+windows-bindgen = "0.103"
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]
