@@ -36,6 +36,7 @@ rustls-native-certs = "0.8"
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false }
 
 [target.'cfg(target_os = "android")'.dependencies]
+rustls-native-certs = "0.8"
 rustls-platform-verifier-android = { path = "../android-release-support", version = "0.2.0" }
 jni = { version = "0.22", default-features = false }
 webpki = { package = "rustls-webpki", version = "0.103", default-features = false }
