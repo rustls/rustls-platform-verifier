@@ -1151,6 +1151,7 @@ dependencies = [
  "core-foundation",
  "core-foundation-sys",
  "jni",
+ "libc",
  "log",
  "rustls",
  "rustls-native-certs",

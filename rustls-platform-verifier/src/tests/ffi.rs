@@ -48,6 +48,7 @@ mod android {
                             .with_max_level(log::Level::Trace.to_level_filter())
                             .with_filter(log_filter),
                     );
+                    assert!(*crate::verification::android::ANDROID_RUNTIME_LOADED);
                     crate::android::init_with_env(env, cx).unwrap();
                 });
 

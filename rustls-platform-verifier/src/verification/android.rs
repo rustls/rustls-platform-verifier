@@ -11,10 +11,156 @@ use rustls::Error::InvalidCertificate;
 use rustls::{
     CertificateError, DigitallySignedStruct, Error as TlsError, OtherError, SignatureScheme,
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use super::{log_server_cert, ALLOWED_EKUS};
 use crate::android::{with_context, CachedClass};
+
+/// A TLS certificate verifier that utilizes the Android platform verifier inside
+/// native Android applications or system roots when running in other environments.
+#[derive(Debug)]
+pub struct Verifier {
+    inner: InnerVerifier,
+}
+
+impl Verifier {
+    /// Creates a new instance of a TLS certificate verifier that utilizes the Android certificate facilities.
+    #[cfg_attr(docsrs, doc(cfg(all())))]
+    pub fn new(crypto_provider: Arc<CryptoProvider>) -> Result<Self, TlsError> {
+        // Check that we are actually running in a process hosted by a native Android app.
+        // If we are the kernel and exec layer will have loaded the Android runtime library into our process but otherwise
+        // we can't assume a JVM will be available, meaning we need to fallback to a UNIX-style certificate roots collection process.
+        Ok(if *ANDROID_RUNTIME_LOADED {
+            let inner = InnerVerifier::AndroidRuntime(AndroidRuntimeVerifier {
+                #[cfg(any(test, feature = "ffi-testing"))]
+                test_only_root_ca_override: None,
+                crypto_provider,
+            });
+            Self { inner }
+        } else {
+            log::debug!("Android runtime not present, falling back to UNIX roots verifier");
+            // Avoid the double-Arc overhead when the fallback `others` verifier is needed. Nothing else has a strong
+            // reference at this point because it was just created.
+            let inner =
+                Arc::try_unwrap(super::others::Verifier::new(crypto_provider)?.inner).unwrap();
+            Self {
+                inner: InnerVerifier::Unix(inner),
+            }
+        })
+    }
+
+    /// Creates a test-only TLS certificate verifier which trusts our fake root CA cert.
+    #[cfg(any(test, feature = "ffi-testing"))]
+    pub(crate) fn new_with_fake_root(
+        root: pki_types::CertificateDer<'static>,
+        crypto_provider: Arc<CryptoProvider>,
+    ) -> Self {
+        Self {
+            inner: InnerVerifier::AndroidRuntime(AndroidRuntimeVerifier {
+                test_only_root_ca_override: Some(root),
+                crypto_provider,
+            }),
+        }
+    }
+}
+
+#[cfg_attr(docsrs, doc(cfg(all())))]
+impl ServerCertVerifier for Verifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &pki_types::CertificateDer<'_>,
+        intermediates: &[pki_types::CertificateDer<'_>],
+        server_name: &pki_types::ServerName,
+        ocsp_response: &[u8],
+        now: pki_types::UnixTime,
+    ) -> Result<rustls::client::danger::ServerCertVerified, TlsError> {
+        match &self.inner {
+            InnerVerifier::Unix(verifier) => verifier.verify_server_cert(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                now,
+            ),
+            InnerVerifier::AndroidRuntime(verifier) => verifier.verify_server_cert(
+                end_entity,
+                intermediates,
+                server_name,
+                ocsp_response,
+                now,
+            ),
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &pki_types::CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        match &self.inner {
+            InnerVerifier::Unix(verifier) => verifier.verify_tls12_signature(message, cert, dss),
+            InnerVerifier::AndroidRuntime(verifier) => {
+                verifier.verify_tls12_signature(message, cert, dss)
+            }
+        }
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &pki_types::CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, TlsError> {
+        match &self.inner {
+            InnerVerifier::Unix(verifier) => verifier.verify_tls13_signature(message, cert, dss),
+            InnerVerifier::AndroidRuntime(verifier) => {
+                verifier.verify_tls13_signature(message, cert, dss)
+            }
+        }
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        match &self.inner {
+            InnerVerifier::Unix(verifier) => verifier.supported_verify_schemes(),
+            InnerVerifier::AndroidRuntime(verifier) => verifier.supported_verify_schemes(),
+        }
+    }
+}
+
+// This is based off backtrace-rs' implementation: https://github.com/rust-lang/backtrace-rs/blob/0ddbaba89ef7de1a950fcc927e44cf2d8d687caf/src/symbolize/gimli/libs_dl_iterate_phdr.rs
+//
+// We can't do the simple thing of trying to `dlsym` a symbol from the Android runtime as a test because the
+// platform disallows its dynamic use from user code: https://blog.quarkslab.com/android-runtime-restrictions-bypass.html
+pub(crate) static ANDROID_RUNTIME_LOADED: LazyLock<bool> = LazyLock::new(|| {
+    unsafe extern "C" fn callback(
+        info: *mut libc::dl_phdr_info,
+        _size: libc::size_t,
+        data: *mut libc::c_void,
+    ) -> libc::c_int {
+        // SAFETY: This was a mutable `bool` reference originally passed in, so its safe to convert it back into one.
+        let art_loaded = unsafe { &mut *(data as *mut bool) };
+        // SAFETY: The library name is always provided and non-NULL.
+        let lib_name = unsafe { core::ffi::CStr::from_ptr((*info).dlpi_name) };
+        if lib_name.to_bytes().ends_with(b"libart.so") {
+            *art_loaded = true;
+            // End the iteration since we found what we were looking for, any non-zero value
+            // stops the callbacks early.
+            -1
+        } else {
+            0
+        }
+    }
+
+    let mut art_loaded = false;
+
+    // SAFETY: `callback` is of the correct type and `art_loaded` is always a valid, writable pointer.
+    unsafe { libc::dl_iterate_phdr(Some(callback), core::ptr::addr_of_mut!(art_loaded).cast()) };
+
+    // By the point `callback` stops being called, we have either iterated through every library or found the Android
+    // runtime somewhere in the list.
+    art_loaded
+});
 
 static CERT_VERIFIER_CLASS: CachedClass =
     CachedClass::new(jni_str!("org.rustls.platformverifier.CertificateVerifier"));
@@ -35,9 +181,15 @@ enum VerifierStatus {
 // official recommendation. See https://bugs.chromium.org/p/chromium/issues/detail?id=627154.
 const AUTH_TYPE: &str = "RSA";
 
+#[derive(Debug)]
+enum InnerVerifier {
+    AndroidRuntime(AndroidRuntimeVerifier),
+    Unix(rustls::client::WebPkiServerVerifier),
+}
+
 /// A TLS certificate verifier that utilizes the Android platform verifier.
 #[derive(Debug)]
-pub struct Verifier {
+struct AndroidRuntimeVerifier {
     /// Testing only: The root CA certificate to trust.
     #[cfg(any(test, feature = "ffi-testing"))]
     test_only_root_ca_override: Option<pki_types::CertificateDer<'static>>,
@@ -45,7 +197,7 @@ pub struct Verifier {
 }
 
 #[cfg(any(test, feature = "ffi-testing"))]
-impl Drop for Verifier {
+impl Drop for AndroidRuntimeVerifier {
     fn drop(&mut self) {
         with_context::<_, ()>(|cx| {
             let cert_verifier_class = CERT_VERIFIER_CLASS.get(cx)?;
@@ -63,30 +215,7 @@ impl Drop for Verifier {
     }
 }
 
-impl Verifier {
-    /// Creates a new instance of a TLS certificate verifier that utilizes the
-    /// Android certificate facilities.
-    #[cfg_attr(docsrs, doc(cfg(all())))]
-    pub fn new(crypto_provider: Arc<CryptoProvider>) -> Result<Self, TlsError> {
-        Ok(Self {
-            #[cfg(any(test, feature = "ffi-testing"))]
-            test_only_root_ca_override: None,
-            crypto_provider,
-        })
-    }
-
-    /// Creates a test-only TLS certificate verifier which trusts our fake root CA cert.
-    #[cfg(any(test, feature = "ffi-testing"))]
-    pub(crate) fn new_with_fake_root(
-        root: pki_types::CertificateDer<'static>,
-        crypto_provider: Arc<CryptoProvider>,
-    ) -> Self {
-        Self {
-            test_only_root_ca_override: Some(root),
-            crypto_provider,
-        }
-    }
-
+impl AndroidRuntimeVerifier {
     fn verify_certificate(
         &self,
         end_entity: &pki_types::CertificateDer<'_>,
@@ -275,8 +404,7 @@ fn extract_result_info(env: &mut Env<'_>, result: JObject<'_>) -> (VerifierStatu
     (status, msg)
 }
 
-#[cfg_attr(docsrs, doc(cfg(all())))]
-impl ServerCertVerifier for Verifier {
+impl ServerCertVerifier for AndroidRuntimeVerifier {
     fn verify_server_cert(
         &self,
         end_entity: &pki_types::CertificateDer<'_>,
