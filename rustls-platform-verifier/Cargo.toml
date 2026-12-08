@@ -55,10 +55,15 @@ security-framework-sys = "2.15"
 windows-link = "0.101"
 
 [dev-dependencies]
+aws-lc-rs = "1"
+rcgen = { version = "0.14.11", default-features = false, features = ["aws_lc_rs"] }
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs"] }
 similar-asserts = "2"
+time = "0.3"
 webpki-root-certs = "1"
 windows-bindgen = "0.101"
+x509-parser = "0.18"
+yasna = { version = "0.6", features = ["time"] }
 
 [package.metadata.docs.rs]
 rustdoc-args = ["--cfg", "docsrs"]
