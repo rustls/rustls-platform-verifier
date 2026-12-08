@@ -285,6 +285,6 @@ real_world_test_cases! {
 /// we know the test certificates are valid. This must be updated if the mock certificates
 /// are regenerated.
 pub(crate) fn verification_time() -> pki_types::UnixTime {
-    // Mon, 26 Oct 2026 10:45 UTC
-    pki_types::UnixTime::since_unix_epoch(Duration::from_secs(1_793_011_519))
+    // Tue, 08 Dec 2026 12:39 UTC
+    pki_types::UnixTime::since_unix_epoch(Duration::from_secs(1_796_733_577))
 }
