@@ -1,17 +1,28 @@
+use std::{
+    hash::{Hash, Hasher},
+    iter,
+    sync::Arc,
+    time::Duration,
+};
+
+use pki_types::UnixTime;
+
 use jni::{
     jni_sig, jni_str,
     objects::{JByteArray, JObject, JObjectArray, JString, JValue},
     signature::MethodSignature,
     Env,
 };
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerifier};
-use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
-use rustls::pki_types;
-use rustls::Error::InvalidCertificate;
-use rustls::{
-    CertificateError, DigitallySignedStruct, Error as TlsError, OtherError, SignatureScheme,
+use rustls::client::danger::{
+    HandshakeSignatureValid, ServerIdentity, ServerVerifier, SignatureVerificationInput,
 };
-use std::sync::Arc;
+use rustls::crypto::{
+    verify_tls12_signature, verify_tls13_signature, CertificateIdentity, CryptoProvider, Identity,
+    SignatureScheme, VerifiedIdentity,
+};
+use rustls::error::{CertificateError, OtherError};
+use rustls::Error as TlsError;
+use rustls::Error::InvalidCertificate;
 
 use super::{log_server_cert, ALLOWED_EKUS};
 use crate::android::{with_context, CachedClass};
@@ -22,7 +33,7 @@ static CERT_VERIFIER_CLASS: CachedClass =
 // Note: Keep these in sync with the Kotlin enum.
 #[derive(Debug)]
 enum VerifierStatus {
-    Ok,
+    Ok(UnixTime),
     Unavailable,
     Expired,
     UnknownCert,
@@ -89,21 +100,18 @@ impl Verifier {
 
     fn verify_certificate(
         &self,
-        end_entity: &pki_types::CertificateDer<'_>,
-        intermediates: &[pki_types::CertificateDer<'_>],
-        server_name: &pki_types::ServerName,
-        ocsp_response: Option<&[u8]>,
-        now: pki_types::UnixTime,
-    ) -> Result<(), TlsError> {
-        let certificate_chain = std::iter::once(end_entity)
-            .chain(intermediates)
+        certificates: &CertificateIdentity<'_>,
+        identity: &ServerIdentity<'_, '_>,
+    ) -> Result<UnixTime, TlsError> {
+        let certificate_chain = iter::once(&certificates.end_entity)
+            .chain(&certificates.intermediates)
             .map(|cert| cert.as_ref())
             .enumerate();
 
         // Convert the unix timestamp into milliseconds, expressed as
         // an i64 to later be converted into a Java Long used for a Date
         // constructor.
-        let now: i64 = (now.as_secs() * 1000)
+        let now: i64 = (identity.now.as_secs() * 1000)
             .try_into()
             .map_err(|_| TlsError::FailedToGetCurrentTime)?;
 
@@ -113,7 +121,7 @@ impl Verifier {
             let cert_list = {
                 let array = JObjectArray::<JByteArray>::new(
                     cx.env,
-                    intermediates.len() + 1,
+                    certificates.intermediates.len() + 1,
                     &JByteArray::null(),
                 )?;
 
@@ -139,9 +147,10 @@ impl Verifier {
                 array
             };
 
-            let ocsp_response = match ocsp_response {
-                Some(b) => cx.env.byte_array_from_slice(b)?,
-                None => JByteArray::null(),
+            let ocsp_response = if identity.ocsp_response.is_empty() {
+                JByteArray::null()
+            } else {
+                cx.env.byte_array_from_slice(identity.ocsp_response)?
             };
 
             #[cfg(any(test, feature = "ffi-testing"))]
@@ -172,7 +181,7 @@ impl Verifier {
                 ) -> org.rustls.platformverifier.VerificationResult
             );
 
-            let server_name = server_name.to_str();
+            let server_name = identity.server_name.to_str();
             // Android's verifier doesn't require this but trim trailing `.` labels for consistency across platforms.
             let server_name = server_name.strip_suffix('.').unwrap_or(&server_name);
 
@@ -197,7 +206,7 @@ impl Verifier {
                 )?
                 .l()?;
 
-            Ok(extract_result_info(cx.env, result))
+            Ok(extract_result_info(cx.env, result)?)
         });
 
         match verification_result {
@@ -207,12 +216,13 @@ impl Verifier {
                 // The branches which unwrap it will never fail since the Kotlin side always sets it
                 // for the variants.
                 match status {
-                    VerifierStatus::Ok => {
+                    VerifierStatus::Ok(expiry) => {
                         // If everything else was OK, check the hostname.
                         rustls::client::verify_server_name(
-                            &rustls::server::ParsedCertificate::try_from(end_entity)?,
-                            server_name,
-                        )
+                            &rustls::server::ParsedCertificate::try_from(&certificates.end_entity)?,
+                            identity.server_name,
+                        )?;
+                        Ok(expiry)
                     }
                     VerifierStatus::Unavailable => Err(TlsError::General(String::from(
                         "No system trust stores available",
@@ -230,7 +240,7 @@ impl Verifier {
                         Err(InvalidCertificate(CertificateError::BadEncoding))
                     }
                     VerifierStatus::InvalidExtension => Err(InvalidCertificate(
-                        CertificateError::Other(OtherError(std::sync::Arc::new(super::EkuError))),
+                        CertificateError::Other(OtherError::new(super::EkuError)),
                     )),
                 }
             }
@@ -241,14 +251,25 @@ impl Verifier {
     }
 }
 
-fn extract_result_info(env: &mut Env<'_>, result: JObject<'_>) -> (VerifierStatus, Option<String>) {
+fn extract_result_info(
+    env: &mut Env<'_>,
+    result: JObject<'_>,
+) -> jni::errors::Result<(VerifierStatus, Option<String>)> {
     let status_code = env
         .get_field(&result, jni_str!("code"), jni_sig!(jint))
-        .and_then(|code| code.i())
-        .unwrap();
+        .and_then(|code| code.i())?;
 
     let status = match status_code {
-        0 => VerifierStatus::Ok,
+        0 => {
+            let millis = env
+                .get_field(&result, jni_str!("notAfterMillis"), jni_sig!(jlong))?
+                .j()?;
+            let Ok(millis) = u64::try_from(millis) else {
+                return Ok((VerifierStatus::Expired, None));
+            };
+            let expiry = UnixTime::since_unix_epoch(Duration::from_millis(millis));
+            return Ok((VerifierStatus::Ok(expiry), None));
+        }
         1 => VerifierStatus::Unavailable,
         2 => VerifierStatus::Expired,
         3 => VerifierStatus::UnknownCert,
@@ -270,31 +291,31 @@ fn extract_result_info(env: &mut Env<'_>, result: JObject<'_>) -> (VerifierStatu
                     .and_then(|s| s.try_to_string(env))
                     .ok()
             }
-        })
-        .unwrap();
-    (status, msg)
+        })?;
+    Ok((status, msg))
 }
 
 #[cfg_attr(docsrs, doc(cfg(all())))]
-impl ServerCertVerifier for Verifier {
-    fn verify_server_cert(
+impl ServerVerifier for Verifier {
+    fn verify_identity<'a>(
         &self,
-        end_entity: &pki_types::CertificateDer<'_>,
-        intermediates: &[pki_types::CertificateDer<'_>],
-        server_name: &pki_types::ServerName,
-        ocsp_response: &[u8],
-        now: pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, TlsError> {
-        log_server_cert(end_entity);
-
-        let ocsp_data = if !ocsp_response.is_empty() {
-            Some(ocsp_response)
-        } else {
-            None
+        identity: &ServerIdentity<'a, '_>,
+    ) -> Result<VerifiedIdentity<'a>, TlsError> {
+        let Identity::X509(certificates) = identity.identity else {
+            return Err(InvalidCertificate(CertificateError::Other(
+                OtherError::new(std::io::Error::other(
+                    "platform verifier only supports X.509 certificates",
+                )),
+            )));
         };
 
-        match self.verify_certificate(end_entity, intermediates, server_name, ocsp_data, now) {
-            Ok(()) => Ok(rustls::client::danger::ServerCertVerified::assertion()),
+        log_server_cert(&certificates.end_entity);
+
+        match self.verify_certificate(certificates, identity) {
+            Ok(expiry) => Ok(VerifiedIdentity::assertion(
+                identity.identity.clone(),
+                Some(expiry),
+            )),
             Err(e) => {
                 // This error only tells us what the system errored with, so it doesn't leak anything
                 // sensitive.
@@ -306,28 +327,20 @@ impl ServerCertVerifier for Verifier {
 
     fn verify_tls12_signature(
         &self,
-        message: &[u8],
-        cert: &pki_types::CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
+        input: &SignatureVerificationInput<'_>,
     ) -> Result<HandshakeSignatureValid, TlsError> {
         verify_tls12_signature(
-            message,
-            cert,
-            dss,
+            input,
             &self.crypto_provider.signature_verification_algorithms,
         )
     }
 
     fn verify_tls13_signature(
         &self,
-        message: &[u8],
-        cert: &pki_types::CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
+        input: &SignatureVerificationInput<'_>,
     ) -> Result<HandshakeSignatureValid, TlsError> {
         verify_tls13_signature(
-            message,
-            cert,
-            dss,
+            input,
             &self.crypto_provider.signature_verification_algorithms,
         )
     }
@@ -336,5 +349,18 @@ impl ServerCertVerifier for Verifier {
         self.crypto_provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+
+    fn request_ocsp_response(&self) -> bool {
+        true
+    }
+
+    fn hash_config(&self, mut h: &mut dyn Hasher) {
+        h.write(b"rustls-platform-verifier-android");
+        #[cfg(any(test, feature = "ffi-testing"))]
+        self.test_only_root_ca_override.hash(&mut h);
+        self.crypto_provider
+            .signature_verification_algorithms
+            .hash(&mut h);
     }
 }

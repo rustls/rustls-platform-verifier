@@ -1,17 +1,24 @@
-use std::sync::Arc;
+use std::{
+    hash::{Hash, Hasher},
+    sync::Arc,
+};
 
 use core_foundation::date::CFDate;
 use core_foundation_sys::date::kCFAbsoluteTimeIntervalSince1970;
-use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerifier};
-use rustls::crypto::{verify_tls12_signature, verify_tls13_signature, CryptoProvider};
-use rustls::pki_types;
-use rustls::{
-    CertificateError, DigitallySignedStruct, Error as TlsError, OtherError, SignatureScheme,
+use rustls::client::danger::{
+    HandshakeSignatureValid, ServerIdentity, ServerVerifier, SignatureVerificationInput,
 };
+use rustls::crypto::{
+    verify_tls12_signature, verify_tls13_signature, CertificateIdentity, CryptoProvider, Identity,
+    SignatureScheme, VerifiedIdentity,
+};
+use rustls::error::{CertificateError, OtherError};
+use rustls::Error as TlsError;
 use security_framework::{
     certificate::SecCertificate, policy::SecPolicy, secure_transport::SslProtocolSide,
     trust::SecTrust,
 };
+use x509_cert::{der::Decode, Certificate};
 
 use super::log_server_cert;
 use crate::verification::invalid_certificate;
@@ -38,6 +45,33 @@ fn system_time_to_cfdate(time: pki_types::UnixTime) -> Result<CFDate, TlsError> 
         .checked_sub(unix_adjustment)
         .ok_or(TlsError::FailedToGetCurrentTime)
         .map(|epoch| CFDate::new(epoch as f64))
+}
+
+// SecTrustCopyCertificateChain requires macOS 12 or iOS 15. The indexed API also works on
+// older versions. The caller has evaluated this trust object and owns it exclusively.
+#[allow(deprecated)]
+fn evaluated_chain_expiry(trust: &SecTrust, leaf: &[u8]) -> Option<pki_types::UnixTime> {
+    let mut expiry = certificate_expiry(leaf)?;
+
+    // The final certificate is the trust anchor. Include the leaf even when it is itself
+    // directly trusted and is the only certificate in the chain.
+    for index in 1..trust.certificate_count() - 1 {
+        let certificate = trust.certificate_at_index(index)?;
+        expiry = expiry.min(certificate_expiry(&certificate.to_der())?);
+    }
+
+    Some(expiry)
+}
+
+fn certificate_expiry(der: &[u8]) -> Option<pki_types::UnixTime> {
+    let certificate = Certificate::from_der(der).ok()?;
+    Some(pki_types::UnixTime::since_unix_epoch(
+        certificate
+            .tbs_certificate
+            .validity
+            .not_after
+            .to_unix_duration(),
+    ))
 }
 
 /// A TLS certificate verifier that utilizes the Apple platform certificate facilities.
@@ -104,19 +138,27 @@ impl Verifier {
 
     fn verify_certificate(
         &self,
-        end_entity: &pki_types::CertificateDer<'_>,
-        intermediates: &[pki_types::CertificateDer<'_>],
-        server_name: &str,
-        ocsp_response: Option<&[u8]>,
-        now: pki_types::UnixTime,
-    ) -> Result<(), TlsError> {
-        let certificates: Vec<SecCertificate> = std::iter::once(end_entity.as_ref())
-            .chain(intermediates.iter().map(|cert| cert.as_ref()))
+        certificates: &CertificateIdentity<'_>,
+        identity: &ServerIdentity<'_, '_>,
+    ) -> Result<Option<pki_types::UnixTime>, TlsError> {
+        let leaf = certificates.end_entity.as_ref();
+        let certificates: Vec<SecCertificate> = std::iter::once(leaf)
+            .chain(certificates.intermediates.iter().map(|cert| cert.as_ref()))
             .map(|cert| {
                 SecCertificate::from_der(cert)
                     .map_err(|_| TlsError::InvalidCertificate(CertificateError::BadEncoding))
             })
             .collect::<Result<Vec<SecCertificate>, _>>()?;
+
+        let server_name = identity.server_name.to_str();
+        // Apple's verifier doesn't require this but trim trailing `.` labels for consistency across platforms.
+        let server_name = server_name.strip_suffix('.').unwrap_or(&server_name);
+
+        let ocsp_response = if identity.ocsp_response.is_empty() {
+            None
+        } else {
+            Some(identity.ocsp_response)
+        };
 
         // Create our verification policy suitable for verifying TLS chains.
         // This uses the "default" verification engine and parameters, the same as Windows.
@@ -140,7 +182,7 @@ impl Verifier {
 
         // Tell the system that we want to consider the certificates evaluation at the point
         // in time that `rustls` provided.
-        let now = system_time_to_cfdate(now)?;
+        let now = system_time_to_cfdate(identity.now)?;
         trust_evaluation
             .set_trust_verify_date(&now)
             .map_err(|e| invalid_certificate(e.to_string()))?;
@@ -170,14 +212,14 @@ impl Verifier {
         if !extra_roots.is_empty() {
             trust_evaluation
                 .set_anchor_certificates(extra_roots)
-                .map_err(|e| TlsError::Other(OtherError(Arc::new(e))))?;
+                .map_err(|e| TlsError::Other(OtherError::new(e)))?;
 
             // We want to trust both the system-installed and the extra roots. This must be set
             // since calling `SecTrustSetAnchorCertificates` "disables the trusting of any
             // anchors other than the ones specified by this function call" by default.
             trust_evaluation
                 .set_trust_anchor_certificates_only(false)
-                .map_err(|e| TlsError::Other(OtherError(Arc::new(e))))?;
+                .map_err(|e| TlsError::Other(OtherError::new(e)))?;
         }
 
         // When testing, support using fake roots and ignoring default roots present on the system for
@@ -207,7 +249,7 @@ impl Verifier {
         }
 
         let trust_error = match trust_evaluation.evaluate_with_error() {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(evaluated_chain_expiry(&trust_evaluation, leaf)),
             Err(e) => e,
         };
 
@@ -226,7 +268,7 @@ impl Verifier {
                         CertificateError::UnknownIssuer,
                     )),
                     errors::errSecInvalidExtendedKeyUsage => Ok(TlsError::InvalidCertificate(
-                        CertificateError::Other(OtherError(Arc::new(super::EkuError))),
+                        CertificateError::Other(OtherError::new(super::EkuError)),
                     )),
                     errors::errSecCertificateRevoked => {
                         Ok(TlsError::InvalidCertificate(CertificateError::Revoked))
@@ -243,31 +285,24 @@ impl Verifier {
 }
 
 #[cfg_attr(docsrs, doc(cfg(all())))]
-impl ServerCertVerifier for Verifier {
-    fn verify_server_cert(
+impl ServerVerifier for Verifier {
+    fn verify_identity<'a>(
         &self,
-        end_entity: &pki_types::CertificateDer<'_>,
-        intermediates: &[pki_types::CertificateDer<'_>],
-        server_name: &pki_types::ServerName,
-        ocsp_response: &[u8],
-        now: pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, TlsError> {
-        log_server_cert(end_entity);
-
-        // Convert IP addresses to name strings to ensure match check on leaf certificate.
-        // Ref: https://developer.apple.com/documentation/security/1392592-secpolicycreatessl
-        let server = server_name.to_str();
-        // Apple's verifier doesn't require this but trim trailing `.` labels for consistency across platforms.
-        let server = server.strip_suffix('.').unwrap_or(&server);
-
-        let ocsp_data = if !ocsp_response.is_empty() {
-            Some(ocsp_response)
-        } else {
-            None
+        identity: &ServerIdentity<'a, '_>,
+    ) -> Result<VerifiedIdentity<'a>, TlsError> {
+        let Identity::X509(certificates) = identity.identity else {
+            return Err(invalid_certificate(
+                "platform verifier only supports X.509 certificates",
+            ));
         };
 
-        match self.verify_certificate(end_entity, intermediates, server, ocsp_data, now) {
-            Ok(()) => Ok(rustls::client::danger::ServerCertVerified::assertion()),
+        log_server_cert(&certificates.end_entity);
+
+        match self.verify_certificate(certificates, identity) {
+            Ok(expiry) => Ok(VerifiedIdentity::assertion(
+                identity.identity.clone(),
+                expiry,
+            )),
             Err(e) => {
                 // This error only tells us what the system errored with, so it doesn't leak anything
                 // sensitive.
@@ -279,28 +314,20 @@ impl ServerCertVerifier for Verifier {
 
     fn verify_tls12_signature(
         &self,
-        message: &[u8],
-        cert: &pki_types::CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
+        input: &SignatureVerificationInput<'_>,
     ) -> Result<HandshakeSignatureValid, TlsError> {
         verify_tls12_signature(
-            message,
-            cert,
-            dss,
+            input,
             &self.crypto_provider.signature_verification_algorithms,
         )
     }
 
     fn verify_tls13_signature(
         &self,
-        message: &[u8],
-        cert: &pki_types::CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
+        input: &SignatureVerificationInput<'_>,
     ) -> Result<HandshakeSignatureValid, TlsError> {
         verify_tls13_signature(
-            message,
-            cert,
-            dss,
+            input,
             &self.crypto_provider.signature_verification_algorithms,
         )
     }
@@ -309,5 +336,25 @@ impl ServerCertVerifier for Verifier {
         self.crypto_provider
             .signature_verification_algorithms
             .supported_schemes()
+    }
+
+    fn request_ocsp_response(&self) -> bool {
+        true
+    }
+
+    fn hash_config(&self, mut h: &mut dyn Hasher) {
+        h.write(b"rustls-platform-verifier-apple");
+        h.write_usize(self.extra_roots.len());
+        for root in &self.extra_roots {
+            root.to_der().hash(&mut h);
+        }
+        #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
+        self.test_only_root_ca_override
+            .as_ref()
+            .map(SecCertificate::to_der)
+            .hash(&mut h);
+        self.crypto_provider
+            .signature_verification_algorithms
+            .hash(&mut h);
     }
 }

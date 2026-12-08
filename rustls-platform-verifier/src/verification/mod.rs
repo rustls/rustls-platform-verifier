@@ -1,5 +1,5 @@
 #[cfg(any(windows, target_vendor = "apple"))]
-use std::sync::Arc;
+use rustls::error::{CertificateError, OtherError};
 
 #[cfg(all(
     any(unix, target_arch = "wasm32"),
@@ -50,7 +50,7 @@ impl std::error::Error for EkuError {}
 
 // Log the certificate we are verifying so that we can try and find what may be wrong with it
 // if we need to debug a user's situation.
-fn log_server_cert(_end_entity: &rustls::pki_types::CertificateDer<'_>) {
+fn log_server_cert(_end_entity: &pki_types::CertificateDer<'_>) {
     #[cfg(feature = "cert-logging")]
     {
         use base64::Engine;
@@ -65,8 +65,8 @@ fn log_server_cert(_end_entity: &rustls::pki_types::CertificateDer<'_>) {
 // error with a platform specific error message.
 #[cfg(any(windows, target_vendor = "apple"))]
 fn invalid_certificate(reason: impl Into<String>) -> rustls::Error {
-    rustls::Error::InvalidCertificate(rustls::CertificateError::Other(rustls::OtherError(
-        Arc::from(Box::from(reason.into())),
+    rustls::Error::InvalidCertificate(CertificateError::Other(OtherError::new(
+        std::io::Error::other(reason.into()),
     )))
 }
 
