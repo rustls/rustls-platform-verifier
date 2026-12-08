@@ -14,10 +14,9 @@ Thankfully, updating these has become easy:
     2. Using your tool of choice, update the hardcoded time in `verification_time` to match the current datetime.
     3. Commit your changes and push up a fix branch/PR.
 - If the `verification_mock` tests are failing, do the following:
-    1. Run `cd rustls-platform-verifier/src/tests/verification_mock`
-    2. Run `go run ca.go`
-    3. Using your tool of choice, update the hardcoded time in `verification_time` to match the current datetime.
-    4. Commit your changes and push up a fix branch/PR.
+    1. Run `cargo run --example update-mock-certs`
+    2. Update the hardcoded time in `verification_time` to the timestamp printed by the previous step.
+    3. Commit your changes and push up a fix branch/PR.
 
 ## Updated CRL host list
 

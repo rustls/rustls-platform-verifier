@@ -3,7 +3,7 @@
 //!
 //! # Re-generating the test data
 //!
-//! `cd src/tests/verification_mock && go run ca.go`
+//! `cargo run --example update-mock-certs`
 //!
 //! # Repeatability and Self-containedness
 //!
@@ -407,6 +407,6 @@ enum Roots {
 /// we know the test certificates are valid. This must be updated if the mock certificates
 /// are regenerated.
 pub(crate) fn verification_time() -> pki_types::UnixTime {
-    // Wed, Sep 9 2026 11:52 UTC
-    pki_types::UnixTime::since_unix_epoch(Duration::from_secs(1_788_954_730))
+    // Tue, Dec 8 2026 12:12 UTC
+    pki_types::UnixTime::since_unix_epoch(Duration::from_secs(1796732340))
 }
