@@ -45,6 +45,7 @@ fn gen_bindings() {
         .filter("CertOpenStore")
         .filter("CertSetCertificateContextProperty")
         .filter("CertVerifyCertificateChainPolicy")
+        .filter("CertVerifyTimeValidity")
         .filter("CRYPT_E_REVOKED")
         .filter("CRYPT_INTEGER_BLOB")
         .filter("HTTPSPolicyCallbackData")
