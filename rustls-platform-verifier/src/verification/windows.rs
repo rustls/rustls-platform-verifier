@@ -20,7 +20,7 @@
 
 use std::{
     convert::TryInto,
-    mem::{self, MaybeUninit},
+    mem,
     os::raw::c_void,
     ptr::{self, NonNull},
     sync::Arc,
@@ -151,6 +151,16 @@ unsafe impl ZeroedWithSize for CERT_CHAIN_ENGINE_CONFIG {
     }
 }
 
+// SAFETY: see method implementation
+unsafe impl ZeroedWithSize for CERT_CHAIN_POLICY_STATUS {
+    fn zeroed_with_size() -> Self {
+        // SAFETY: This structure only contains integers and pointers.
+        let mut new: Self = unsafe { mem::zeroed() };
+        new.cbSize = Self::SIZE;
+        new
+    }
+}
+
 struct CertChain {
     inner: NonNull<CERT_CHAIN_CONTEXT>,
 }
@@ -172,15 +182,17 @@ impl CertChain {
         // `extra_params` outlives `params`.
         params.pvExtraPolicyPara = NonNull::from(&mut extra_params).cast::<c_void>().as_ptr();
 
-        let mut status: MaybeUninit<CERT_CHAIN_POLICY_STATUS> = MaybeUninit::uninit();
+        // `pPolicyStatus` is an in/out parameter, so `cbSize` has to be set before the call.
+        let mut status = CERT_CHAIN_POLICY_STATUS::zeroed_with_size();
 
-        // SAFETY: The certificate chain is non-null, `params` is valid for reads, and its valid to write to `status`.
+        // SAFETY: The certificate chain is non-null, `params` is valid for reads, and `status`
+        // is initialized and valid for reads and writes.
         let res = unsafe {
             CertVerifyCertificateChainPolicy(
                 CERT_CHAIN_POLICY_SSL,
                 self.inner.as_ptr(),
                 &mut params,
-                status.as_mut_ptr(),
+                &mut status,
             )
         };
 
@@ -192,9 +204,6 @@ impl CertChain {
             )));
         }
 
-        // SAFETY: The verification call was checked to have succeeded, so the status
-        // is written correctly and initialized.
-        let status = unsafe { status.assume_init() };
         Ok(status)
     }
 }
