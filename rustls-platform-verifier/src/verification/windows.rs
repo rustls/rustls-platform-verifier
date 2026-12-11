@@ -449,25 +449,7 @@ impl CertificateStore {
         };
         parameters.RequestedUsage = usage;
 
-        #[allow(clippy::as_conversions)]
-        let mut time = {
-            /// Seconds between Jan 1st, 1601 and Jan 1, 1970.
-            const UNIX_ADJUSTMENT: std::time::Duration =
-                std::time::Duration::from_secs(11_644_473_600);
-
-            let since_unix_epoch = now.as_secs();
-
-            // Convert the duration from the UNIX epoch to the Window one, and then convert
-            // the result into a `FILETIME` structure.
-
-            let since_windows_epoch = since_unix_epoch + UNIX_ADJUSTMENT.as_secs();
-            let intervals = (since_windows_epoch * 1_000_000_000) / 100;
-
-            FILETIME {
-                dwLowDateTime: (intervals & u32::MAX as u64) as u32,
-                dwHighDateTime: (intervals >> 32) as u32,
-            }
-        };
+        let mut time = unix_time_to_filetime(now);
 
         // `CERT_CHAIN_REVOCATION_CHECK_END_CERT` only checks revocation for end cert. See the crate's revocation documentation
         // for more details.
@@ -511,6 +493,25 @@ impl CertificateStore {
             Some(c) if res == TRUE => Some(CertChain { inner: c }),
             _ => None,
         })
+    }
+}
+
+#[allow(clippy::as_conversions)]
+fn unix_time_to_filetime(now: pki_types::UnixTime) -> FILETIME {
+    /// Seconds between Jan 1st, 1601 and Jan 1, 1970.
+    const UNIX_ADJUSTMENT: std::time::Duration = std::time::Duration::from_secs(11_644_473_600);
+
+    let since_unix_epoch = now.as_secs();
+
+    // Convert the duration from the UNIX epoch to the Window one, and then convert
+    // the result into a `FILETIME` structure.
+
+    let since_windows_epoch = since_unix_epoch + UNIX_ADJUSTMENT.as_secs();
+    let intervals = (since_windows_epoch * 1_000_000_000) / 100;
+
+    FILETIME {
+        dwLowDateTime: (intervals & u32::MAX as u64) as u32,
+        dwHighDateTime: (intervals >> 32) as u32,
     }
 }
 
