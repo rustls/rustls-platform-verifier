@@ -21,6 +21,9 @@
     not(target_os = "visionos")
 ))]
 
+#[cfg(all(test, windows))]
+mod validity;
+
 use core::time::Duration;
 use std::convert::TryFrom;
 use std::net::IpAddr;
@@ -351,42 +354,53 @@ fn test_with_mock_root<E: std::error::Error + PartialEq + 'static>(
 ) {
     log::info!("verifying {:?}", test_case.expected_result);
 
+    let result = verify_with_mock_root(
+        root_src,
+        ROOT1,
+        test_case.chain,
+        test_case.reference_id,
+        test_case.stapled_ocsp.unwrap_or(&[]),
+        test_case.verification_time,
+    );
+    assert_cert_error_eq(
+        &result,
+        &test_case.expected_result,
+        test_case.other_error.as_ref(),
+    );
+}
+
+fn verify_with_mock_root(
+    root_src: Roots,
+    root: pki_types::CertificateDer<'static>,
+    chain: &[&[u8]],
+    reference_id: &str,
+    stapled_ocsp: &[u8],
+    now: pki_types::UnixTime,
+) -> Result<(), TlsError> {
     let provider = test_provider();
     let verifier = match root_src {
-        Roots::OnlyExtra => Verifier::new_with_fake_root(ROOT1, provider), // TODO: time
+        Roots::OnlyExtra => Verifier::new_with_fake_root(root, provider), // TODO: time
         #[cfg(not(target_os = "android"))]
-        Roots::ExtraAndPlatform => Verifier::new_with_extra_roots([ROOT1], provider).unwrap(),
+        Roots::ExtraAndPlatform => Verifier::new_with_extra_roots([root], provider).unwrap(),
     };
-    let mut chain = test_case
-        .chain
+    let mut chain = chain
         .iter()
         .map(|bytes| pki_types::CertificateDer::from(*bytes));
 
     let end_entity = chain.next().unwrap();
     let intermediates: Vec<pki_types::CertificateDer<'_>> = chain.collect();
 
-    let server_name = pki_types::ServerName::try_from(test_case.reference_id).unwrap();
+    let server_name = pki_types::ServerName::try_from(reference_id).unwrap();
 
-    if test_case.reference_id.parse::<IpAddr>().is_ok() {
+    if reference_id.parse::<IpAddr>().is_ok() {
         assert!(matches!(server_name, pki_types::ServerName::IpAddress(_)));
     } else {
         assert!(matches!(server_name, pki_types::ServerName::DnsName(_)));
     }
 
-    let result = verifier.verify_server_cert(
-        &end_entity,
-        &intermediates,
-        &server_name,
-        test_case.stapled_ocsp.unwrap_or(&[]),
-        test_case.verification_time,
-    );
-
-    assert_cert_error_eq(
-        &result.map(|_| ()),
-        &test_case.expected_result,
-        test_case.other_error.as_ref(),
-    );
-    // TODO: get into specifics of errors returned when it fails.
+    verifier
+        .verify_server_cert(&end_entity, &intermediates, &server_name, stapled_ocsp, now)
+        .map(|_| ())
 }
 
 enum Roots {
