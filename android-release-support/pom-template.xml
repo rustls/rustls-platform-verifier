@@ -7,4 +7,12 @@
     <version>$VERSION</version>
     <packaging>aar</packaging>
     <description>The internal JVM support component of the rustls-platform-verifier Rust crate</description>
+    <dependencies>
+        <dependency>
+            <groupId>org.jetbrains.kotlin</groupId>
+            <artifactId>kotlin-stdlib-jdk7</artifactId>
+            <version>$KOTLIN_VERSION</version>
+            <scope>runtime</scope>
+        </dependency>
+    </dependencies>
 </project>

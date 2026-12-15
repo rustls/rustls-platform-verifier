@@ -269,6 +269,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Android POM
+        run: bash ci/check_android_pom.sh
+
       - name: Verify release artifact
         run: ./ci/verify_android_release.sh
 
