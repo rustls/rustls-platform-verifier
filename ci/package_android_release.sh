@@ -18,6 +18,12 @@ fi
 
 version=$(grep -m 1 "version = " android-release-support/Cargo.toml | tr -d "version= " | tr -d '"')
 
+kotlin_version=$(sed -n 's/^kotlin = "\(.*\)"$/\1/p' android/gradle/libraries.versions.toml | head -n 1)
+if [ -z "$kotlin_version" ]; then
+  echo "Could not determine the Kotlin version from android/gradle/libraries.versions.toml" >&2
+  exit 1
+fi
+
 echo "Packaging v$version of the Android support component"
 
 pushd ./android
@@ -40,7 +46,14 @@ cp ./pom-template.xml ./maven/pom.xml
 # command and the GNU command. Referenced from the following:
 # https://stackoverflow.com/questions/5694228/sed-in-place-flag-that-works-both-on-mac-bsd-and-linux
 sed -i.bak "s/\$VERSION/$version/" ./maven/pom.xml
+sed -i.bak "s/\$KOTLIN_VERSION/$kotlin_version/" ./maven/pom.xml
 rm ./maven/pom.xml.bak
+
+if grep -qF '$' ./maven/pom.xml; then
+  echo "Rendered POM still contains unsubstituted placeholders:"
+  grep -nF '$' ./maven/pom.xml
+  exit 1
+fi
 
 mvn install:install-file -Dfile="$artifact_path" -Dpackaging="aar" -DpomFile="./maven/pom.xml" -DlocalRepositoryPath="./maven/"
 
