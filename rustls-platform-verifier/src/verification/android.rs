@@ -11,6 +11,8 @@ use rustls::Error::InvalidCertificate;
 use rustls::{
     CertificateError, DigitallySignedStruct, Error as TlsError, OtherError, SignatureScheme,
 };
+#[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use super::{log_server_cert, ALLOWED_EKUS};
@@ -32,8 +34,10 @@ impl Verifier {
         // we can't assume a JVM will be available, meaning we need to fallback to a UNIX-style certificate roots collection process.
         Ok(if *ANDROID_RUNTIME_LOADED {
             let inner = InnerVerifier::AndroidRuntime(AndroidRuntimeVerifier {
-                #[cfg(any(test, feature = "ffi-testing"))]
+                #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
                 test_only_root_ca_override: None,
+                #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
+                mock_root_registered: AtomicBool::new(false),
                 crypto_provider,
             });
             Self { inner }
@@ -50,7 +54,7 @@ impl Verifier {
     }
 
     /// Creates a test-only TLS certificate verifier which trusts our fake root CA cert.
-    #[cfg(any(test, feature = "ffi-testing"))]
+    #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
     pub(crate) fn new_with_fake_root(
         root: pki_types::CertificateDer<'static>,
         crypto_provider: Arc<CryptoProvider>,
@@ -58,6 +62,7 @@ impl Verifier {
         Self {
             inner: InnerVerifier::AndroidRuntime(AndroidRuntimeVerifier {
                 test_only_root_ca_override: Some(root),
+                mock_root_registered: AtomicBool::new(false),
                 crypto_provider,
             }),
         }
@@ -191,14 +196,23 @@ enum InnerVerifier {
 #[derive(Debug)]
 struct AndroidRuntimeVerifier {
     /// Testing only: The root CA certificate to trust.
-    #[cfg(any(test, feature = "ffi-testing"))]
+    #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
     test_only_root_ca_override: Option<pki_types::CertificateDer<'static>>,
+    /// Set once `addMockRoot` has succeeded, so `Drop` only clears roots we registered.
+    #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
+    mock_root_registered: AtomicBool,
     crypto_provider: Arc<CryptoProvider>,
 }
 
-#[cfg(any(test, feature = "ffi-testing"))]
+#[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
 impl Drop for AndroidRuntimeVerifier {
     fn drop(&mut self) {
+        // `clearMockRoots` is test-only and may be stripped by R8, and there may be no
+        // JNI context, so only call it if `addMockRoot` succeeded for this verifier.
+        // Relaxed is enough: `drop` has exclusive access, so all stores happen-before it.
+        if !self.mock_root_registered.load(Ordering::Relaxed) {
+            return;
+        }
         with_context::<_, ()>(|cx| {
             let cert_verifier_class = CERT_VERIFIER_CLASS.get(cx)?;
             cx.env
@@ -273,7 +287,7 @@ impl AndroidRuntimeVerifier {
                 None => JByteArray::null(),
             };
 
-            #[cfg(any(test, feature = "ffi-testing"))]
+            #[cfg(any(test, feature = "ffi-testing", feature = "dbg"))]
             {
                 if let Some(mock_root) = &self.test_only_root_ca_override {
                     let mock_root = cx.env.byte_array_from_slice(mock_root)?;
@@ -285,7 +299,8 @@ impl AndroidRuntimeVerifier {
                             &[JValue::from(&mock_root)],
                         )?
                         .v()
-                        .expect("failed to add test root")
+                        .expect("failed to add test root");
+                    self.mock_root_registered.store(true, Ordering::Relaxed);
                 }
             }
 
