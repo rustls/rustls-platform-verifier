@@ -173,7 +173,7 @@ configurations.configureEach { configuration ->
 
 Then, wherever you declare your dependencies, add the following:
 ```groovy
-implementation "rustls:rustls-platform-verifier"
+implementation "org.rustls:rustls-platform-verifier"
 ```
 
 The dependency intentionally has no static version, it is only resolved dynamically at configuration time by the build script.
@@ -243,7 +243,7 @@ dependencies {
 `libs.version.toml`:
 ```toml
 # We keep the dependency unversioned because its version is selected dynamically during configuration.
-rustls-platform-verifier = { group = "rustls", name = "rustls-platform-verifier" }
+rustls-platform-verifier = { group = "org.rustls", name = "rustls-platform-verifier" }
 ```
 
 #### Proguard
