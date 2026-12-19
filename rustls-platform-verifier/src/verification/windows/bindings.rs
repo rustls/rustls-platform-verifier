@@ -8,6 +8,7 @@ windows_link::link!("crypt32.dll" "system" fn CertGetCertificateChain(hchainengi
 windows_link::link!("crypt32.dll" "system" fn CertOpenStore(lpszstoreprovider : PCSTR, dwencodingtype : DWORD, hcryptprov : HCRYPTPROV_LEGACY, dwflags : DWORD, pvpara : *const core::ffi::c_void) -> HCERTSTORE);
 windows_link::link!("crypt32.dll" "system" fn CertSetCertificateContextProperty(pcertcontext : PCCERT_CONTEXT, dwpropid : DWORD, dwflags : DWORD, pvdata : *const core::ffi::c_void) -> BOOL);
 windows_link::link!("crypt32.dll" "system" fn CertVerifyCertificateChainPolicy(pszpolicyoid : PCSTR, pchaincontext : PCCERT_CHAIN_CONTEXT, ppolicypara : PCERT_CHAIN_POLICY_PARA, ppolicystatus : PCERT_CHAIN_POLICY_STATUS) -> BOOL);
+windows_link::link!("crypt32.dll" "system" fn CertVerifyTimeValidity(ptimetoverify : LPFILETIME, pcertinfo : PCERT_INFO) -> LONG);
 pub const AUTHTYPE_SERVER: i32 = 2;
 pub type BOOL = i32;
 pub type BYTE = u8;

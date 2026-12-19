@@ -74,35 +74,60 @@ func doIt() error {
 		return err
 	}
 
-	root1_int1_key, err := generateInt("root1-int1", 2, now, root1_key)
+	root1_int1_key, err := generateInt("root1-int1", 2, now.Add(-OneDay), now.Add(OneYear), root1_key)
 	if err != nil {
 		return err
 	}
 
 	for _, ee := range end_entities {
-		err = generateEndEntity("root1-int1-"+ee+"-good", 1, now, root1_int1_key)
+		// macOS >=10.15 requires a validity period of 825 days or fewer.
+		notBefore, notAfter := now.Add(-OneDay), now.Add(2*OneYear)
+		err = generateEndEntity("root1-int1-"+ee+"-good", 1, now, notBefore, notAfter, root1_int1_key)
 		if err != nil {
 			return err
 		}
 
-		err = generateEndEntity("root1-int1-"+ee+"-revoked", 2, now, root1_int1_key)
+		err = generateEndEntity("root1-int1-"+ee+"-revoked", 2, now, notBefore, notAfter, root1_int1_key)
 		if err != nil {
 			return err
 		}
 
-		err = generateEndEntity("root1-int1-"+ee+"-wrong_eku", 3, now, root1_int1_key)
+		err = generateEndEntity("root1-int1-"+ee+"-wrong_eku", 3, now, notBefore, notAfter, root1_int1_key)
 		if err != nil {
 			return err
 		}
 	}
 
-	return nil
+	return generateValidityFixtures()
+}
+
+func generateValidityFixtures() error {
+	// Keep these intervals relative to the fixed time in validity.rs.
+	now := time.Date(2026, 9, 9, 12, 0, 0, 0, time.UTC)
+	root, err := generateRoot("root2", now.Add(-10*OneDay))
+	if err != nil {
+		return err
+	}
+
+	issuer, err := generateInt("root2-int1", 2, now.Add(-4*OneDay), now.Add(4*OneDay), root)
+	if err != nil {
+		return err
+	}
+	if _, err := generateInt("root2-int2", 3, now.Add(-8*OneDay), now.Add(-6*OneDay), root); err != nil {
+		return err
+	}
+
+	// The leaves end on opposite sides of the issuing intermediate's validity bounds.
+	if err := generateEndEntity("root2-int1-ee_example.com-wide", 1, now, now.Add(-6*OneDay), now.Add(6*OneDay), issuer); err != nil {
+		return err
+	}
+	return generateEndEntity("root2-int1-ee_example.com-narrow", 2, now, now.Add(-2*OneDay), now.Add(2*OneDay), issuer)
 }
 
 // Generates a binary DER X.509 file with name `eeName` + ".crt". The certificate will have
 // the given serial number (which should be unique per issuer), OCSP status (ocsp.Good,
 // ocsp.Revoked, etc.), signed by the given key.
-func generateEndEntity(eeName string, serial int64, now time.Time, caKey crypto.Signer) error {
+func generateEndEntity(eeName string, serial int64, now, notBefore, notAfter time.Time, caKey crypto.Signer) error {
 	nameParts := strings.Split(eeName, "-")
 	caName := nameParts[0] + "-" + nameParts[1]
 	eeBaseName := nameParts[2]
@@ -119,10 +144,8 @@ func generateEndEntity(eeName string, serial int64, now time.Time, caKey crypto.
 
 	// macOS requirements reference: https://support.apple.com/en-us/HT210176
 	template := x509.Certificate{
-		NotBefore: now.Add(-OneDay),
-		// macOS >=10.15 requires that certificates must have a
-		// validity period of 825 days or fewer.
-		NotAfter: now.Add(2 * OneYear),
+		NotBefore: notBefore,
+		NotAfter:  notAfter,
 		// macOS >=10.15 requires that server certificates must have the
 		// id-kp-serverAuth OID present in the EKU.
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
@@ -173,7 +196,7 @@ func generateEndEntity(eeName string, serial int64, now time.Time, caKey crypto.
 }
 
 // Generates a binary DER X.509 file with name `intName` + ".crt".
-func generateInt(intName string, serial int64, now time.Time, caKey crypto.Signer) (crypto.Signer, error) {
+func generateInt(intName string, serial int64, notBefore, notAfter time.Time, caKey crypto.Signer) (crypto.Signer, error) {
 	nameParts := strings.Split(intName, "-")
 	caName := nameParts[0]
 
@@ -190,8 +213,8 @@ func generateInt(intName string, serial int64, now time.Time, caKey crypto.Signe
 		Subject: pkix.Name{
 			Organization: []string{intName},
 		},
-		NotBefore:             now.Add(-OneDay),
-		NotAfter:              now.Add(OneYear),
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
 		IsCA:                  true,
 		KeyUsage:              x509.KeyUsageCertSign,
 		BasicConstraintsValid: true,
